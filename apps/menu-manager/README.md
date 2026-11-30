@@ -26,7 +26,7 @@ A production-grade Streamlit application running on **Streamlit Community Cloud*
    - **Google OAuth Ready**: Supports native Google Sign-in on Streamlit Community Cloud.
 
 4. **100% Cloud Resilience**:
-   - Connects to Databricks SQL Warehouse using `databricks-sql-connector` with automatic fallback to Databricks REST API.
+   - Connects directly to Databricks SQL Warehouse via the Databricks SQL Statements REST API (`urllib.request`, zero external driver dependencies).
    - Zero dependence on Databricks internal App containers.
 
 ---
@@ -50,8 +50,8 @@ warehouse_id = "959d56e804ae9b36"
 http_path = "/sql/1.0/endpoints/959d56e804ae9b36"
 
 # Management Portal PIN / Password
-APP_PIN = "7530"
-APP_PASSWORD = "boba_master_2026"
+APP_PIN = "<your-pin>"
+APP_PASSWORD = "<your-password>"
 
 # Cloudflare D1 Dual-Write Proxy
 D1_PROXY_URL = "https://bobacafe-proxy.davidgao734.workers.dev/d1/execute"
