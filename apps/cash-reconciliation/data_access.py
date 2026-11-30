@@ -4,6 +4,7 @@ import pandas as pd
 from google.oauth2.service_account import Credentials
 import urllib.request
 import urllib.parse
+import urllib.error
 import json
 import base64
 import streamlit as st
@@ -46,6 +47,16 @@ def get_envelope_cash():
     rows = data[1:]
     return pd.DataFrame(rows, columns=headers)
 
+def _urlopen_json(req):
+    """Execute a urllib request and parse JSON, surfacing Databricks HTTP error bodies."""
+    try:
+        with urllib.request.urlopen(req) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        print(f"Databricks API HTTP {e.code} for {req.full_url}: {err_body}")
+        raise RuntimeError(f"Databricks API HTTP {e.code}: {err_body}") from e
+
 @st.cache_data(ttl=600, show_spinner=False)
 def get_sbis_revenue(start_date, end_date):
     if 'databricks' not in st.secrets:
@@ -55,12 +66,16 @@ def get_sbis_revenue(start_date, end_date):
     token = dbx.get('token')
     client_id = dbx.get('client_id')
     client_secret = dbx.get('client_secret')
-    warehouse_id = dbx.get('warehouse_id')
-    
-    workspace = "https://dbc-d5bd17fc-eaf4.cloud.databricks.com"
-    
-    if not warehouse_id:
-        warehouse_id = "959d56e804ae9b36"
+
+    raw_warehouse_id = str(dbx.get('warehouse_id') or '').strip()
+    if '/' in raw_warehouse_id:
+        raw_warehouse_id = raw_warehouse_id.rstrip('/').rsplit('/', 1)[-1].strip()
+    warehouse_id = raw_warehouse_id or "959d56e804ae9b36"
+
+    raw_host = str(dbx.get('host') or dbx.get('server_hostname') or '').strip().rstrip('/')
+    if raw_host and not raw_host.startswith(('http://', 'https://')):
+        raw_host = f"https://{raw_host}"
+    workspace = raw_host or "https://dbc-d5bd17fc-eaf4.cloud.databricks.com"
         
     if not token:
         if not all([client_id, client_secret]):
@@ -73,8 +88,7 @@ def get_sbis_revenue(start_date, end_date):
             data=body,
             headers={"Content-Type": "application/x-www-form-urlencoded", "Authorization": f"Basic {basic}"},
         )
-        with urllib.request.urlopen(req) as resp:
-            token = json.loads(resp.read())["access_token"]
+        token = _urlopen_json(req)["access_token"]
             
     # Update table name to the one provided by the user
     table_name = "workspace.default.daily_sales_v2"
@@ -99,8 +113,7 @@ def get_sbis_revenue(start_date, end_date):
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
         method="POST",
     )
-    with urllib.request.urlopen(req) as resp:
-        result = json.loads(resp.read())
+    result = _urlopen_json(req)
         
     statement_id = result.get("statement_id")
     print(f"Databricks query submitted. Statement ID: {statement_id}. Initial state: {result.get('status', {}).get('state')}")
@@ -112,8 +125,7 @@ def get_sbis_revenue(start_date, end_date):
             headers={"Authorization": f"Bearer {token}"},
             method="GET",
         )
-        with urllib.request.urlopen(poll_req) as resp:
-            result = json.loads(resp.read())
+        result = _urlopen_json(poll_req)
             
     if result.get("status", {}).get("state") != "SUCCEEDED":
         raise Exception(f"Databricks SQL error: {result.get('status')}")
