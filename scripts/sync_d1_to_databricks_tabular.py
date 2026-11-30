@@ -4,6 +4,7 @@ Syncs and uncouples Cloudflare D1 inventory data into Databricks Delta Lake (wor
 """
 
 import urllib.request
+import urllib.error
 import json
 import time
 import re
@@ -30,6 +31,10 @@ def load_credentials():
                     token = token or line.split("=", 1)[1].strip().strip('"').strip("'")
                 elif line.startswith("warehouse_id ="):
                     warehouse_id = warehouse_id or line.split("=", 1)[1].strip().strip('"').strip("'")
+    token = token.strip() if token else None
+    warehouse_id = str(warehouse_id or '').strip()
+    if '/' in warehouse_id:
+        warehouse_id = warehouse_id.rstrip('/').rsplit('/', 1)[-1].strip()
     return token, warehouse_id or '959d56e804ae9b36'
 
 # ─── CONFIGURATION ───────────────────────────────────────────────────────────
@@ -148,18 +153,121 @@ def query_d1(sql: str, params=None):
         body = json.loads(resp.read().decode('utf-8'))
         return body.get('results', [])
 
-def run_databricks_sql(sql: str, retries: int = 3):
+def _databricks_headers():
+    return {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {DATABRICKS_TOKEN}",
+    }
+
+
+def get_warehouse_status():
+    """Fetch Databricks SQL warehouse metadata, returning None if inaccessible."""
+    url = f"{DATABRICKS_URL}/api/2.0/sql/warehouses/{DATABRICKS_WAREHOUSE_ID}"
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": f"Bearer {DATABRICKS_TOKEN}"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as http_err:
+        body = ""
+        try:
+            body = http_err.read().decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        if http_err.code in (401, 403):
+            print(f"  [WARN] Warehouse status check not permitted (HTTP {http_err.code}); continuing.")
+            return None
+        print(f"  [WARN] Failed to query warehouse status (HTTP {http_err.code}): {body or http_err.reason}")
+        return None
+    except Exception as e:
+        print(f"  [WARN] Failed to query warehouse status: {e}")
+        return None
+
+
+def ensure_warehouse_running(timeout_s: int = 180, poll_interval_s: int = 5):
+    """Ensure the Databricks SQL warehouse is RUNNING before submitting statements."""
+    if not DATABRICKS_TOKEN:
+        raise RuntimeError("DATABRICKS_TOKEN is missing or empty.")
+
+    info = get_warehouse_status()
+    if info is None:
+        return
+
+    state = info.get("state")
+    health = info.get("health") or {}
+    state_message = info.get("state_message") or ""
+    print(f"  Databricks warehouse {DATABRICKS_WAREHOUSE_ID}: state={state}, health={health.get('status')}")
+
+    if state == "RUNNING":
+        return
+    if state in ("DELETED", "DELETING"):
+        raise RuntimeError(f"Databricks warehouse {DATABRICKS_WAREHOUSE_ID} is {state}: {state_message or health}")
+    if health.get("status") == "FAILED":
+        raise RuntimeError(
+            f"Databricks warehouse {DATABRICKS_WAREHOUSE_ID} health is FAILED (state={state}): {health} {state_message}".strip()
+        )
+
+    if state in ("STOPPED", "STOPPING"):
+        print(f"  Starting Databricks warehouse {DATABRICKS_WAREHOUSE_ID}...")
+        start_req = urllib.request.Request(
+            f"{DATABRICKS_URL}/api/2.0/sql/warehouses/{DATABRICKS_WAREHOUSE_ID}/start",
+            data=b"{}",
+            headers=_databricks_headers(),
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(start_req, timeout=30):
+                pass
+        except urllib.error.HTTPError as http_err:
+            body = ""
+            try:
+                body = http_err.read().decode("utf-8", errors="replace")
+            except Exception:
+                pass
+            if http_err.code in (401, 403):
+                print(f"  [WARN] Warehouse start not permitted (HTTP {http_err.code}); continuing.")
+                return
+            print(f"  [WARN] Warehouse start returned HTTP {http_err.code}: {body or http_err.reason}")
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        time.sleep(poll_interval_s)
+        info = get_warehouse_status()
+        if info is None:
+            return
+        state = info.get("state")
+        health = info.get("health") or {}
+        state_message = info.get("state_message") or ""
+        if state == "RUNNING":
+            print(f"  Databricks warehouse {DATABRICKS_WAREHOUSE_ID} is RUNNING.")
+            return
+        if state in ("DELETED", "DELETING") or health.get("status") == "FAILED":
+            raise RuntimeError(
+                f"Databricks warehouse {DATABRICKS_WAREHOUSE_ID} failed (state={state}, health={health}): {state_message}"
+            )
+        print(f"  Waiting for Databricks warehouse {DATABRICKS_WAREHOUSE_ID} (state={state})...")
+
+    raise RuntimeError(
+        f"Timed out waiting for Databricks warehouse {DATABRICKS_WAREHOUSE_ID} to start "
+        f"(last state={state}, health={health}, message={state_message})"
+    )
+
+
+def run_databricks_sql(sql: str, retries: int = 5):
+    if not DATABRICKS_TOKEN:
+        raise RuntimeError("DATABRICKS_TOKEN is missing or empty.")
+
     url = f"{DATABRICKS_URL}/api/2.0/sql/statements"
     payload = json.dumps({
         "statement": sql,
         "warehouse_id": DATABRICKS_WAREHOUSE_ID,
-        "wait_timeout": "50s",
+        "wait_timeout": "10s",
         "on_wait_timeout": "CONTINUE"
     }).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {DATABRICKS_TOKEN}"
-    }
+    headers = _databricks_headers()
 
     for attempt in range(retries):
         try:
@@ -192,14 +300,30 @@ def run_databricks_sql(sql: str, retries: int = 3):
                 body = http_err.read().decode("utf-8", errors="replace")
             except Exception:
                 pass
+            is_warehouse_400 = (
+                http_err.code == 400 and "could not be processed by the warehouse" in body.lower()
+            )
+            is_retryable = is_warehouse_400 or http_err.code in (429, 500, 502, 503, 504)
             print(f"  [ERROR] Databricks API HTTP {http_err.code} ({http_err.reason}) on attempt {attempt+1}/{retries}:\n{body}")
-            if attempt == retries - 1:
-                raise RuntimeError(f"Databricks API HTTP {http_err.code}: {body or http_err.reason}") from http_err
-            time.sleep(2)
-        except Exception as e:
+            if not is_retryable or attempt == retries - 1:
+                diag = ""
+                if is_warehouse_400:
+                    info = get_warehouse_status()
+                    if info is not None:
+                        diag = f" [warehouse_state={info.get('state')}, health={info.get('health')}]"
+                raise RuntimeError(f"Databricks API HTTP {http_err.code}: {body or http_err.reason}{diag}") from http_err
+            if is_warehouse_400:
+                ensure_warehouse_running(timeout_s=120)
+            delay = min(5 * (2 ** attempt), 40)
+            print(f"  Retrying Databricks SQL in {delay}s...")
+            time.sleep(delay)
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            print(f"  [WARN] Databricks request error on attempt {attempt+1}/{retries}: {e}")
             if attempt == retries - 1:
                 raise
-            time.sleep(2)
+            delay = min(5 * (2 ** attempt), 40)
+            print(f"  Retrying Databricks SQL in {delay}s...")
+            time.sleep(delay)
 
 def sql_escape(val):
     if val is None:
@@ -321,6 +445,10 @@ def main():
     print("=" * 70)
     print("BOBACAFE PHASE 1: D1 TO DATABRICKS TABULAR DELTA MIGRATION")
     print("=" * 70)
+
+    # Pre-flight: Ensure SQL warehouse is warm/running
+    print("\n[Pre-flight] Checking Databricks SQL warehouse status...")
+    ensure_warehouse_running()
 
     # 1. Target Schema setup
     print("\n[Step 1/9] Ensuring schema exists...")

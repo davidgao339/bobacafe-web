@@ -47,15 +47,94 @@ def get_envelope_cash():
     rows = data[1:]
     return pd.DataFrame(rows, columns=headers)
 
-def _urlopen_json(req):
+def _urlopen_json(req, timeout=60):
     """Execute a urllib request and parse JSON, surfacing Databricks HTTP error bodies."""
     try:
-        with urllib.request.urlopen(req) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as e:
         err_body = e.read().decode("utf-8", errors="replace")
         print(f"Databricks API HTTP {e.code} for {req.full_url}: {err_body}")
         raise RuntimeError(f"Databricks API HTTP {e.code}: {err_body}") from e
+
+
+def _get_warehouse_status(workspace, warehouse_id, token):
+    """Fetch Databricks SQL warehouse status, returning None if inaccessible."""
+    req = urllib.request.Request(
+        f"{workspace}/api/2.0/sql/warehouses/{warehouse_id}",
+        headers={"Authorization": f"Bearer {token}"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        print(f"Databricks warehouse status HTTP {e.code} for {warehouse_id}: {err_body}")
+        return None
+    except Exception as e:
+        print(f"Databricks warehouse status check failed for {warehouse_id}: {e}")
+        return None
+
+
+def _ensure_warehouse_running(workspace, warehouse_id, token, timeout_s=90, poll_interval_s=3):
+    """Ensure the Databricks SQL warehouse is RUNNING before submitting statements."""
+    info = _get_warehouse_status(workspace, warehouse_id, token)
+    if info is None:
+        return
+
+    state = info.get("state")
+    health = info.get("health") or {}
+    state_message = info.get("state_message") or ""
+
+    if state == "RUNNING":
+        return
+    if state in ("DELETED", "DELETING"):
+        raise RuntimeError(f"Databricks warehouse {warehouse_id} is {state}: {state_message or health}")
+    if health.get("status") == "FAILED":
+        raise RuntimeError(
+            f"Databricks warehouse {warehouse_id} health is FAILED (state={state}): {health} {state_message}".strip()
+        )
+
+    if state in ("STOPPED", "STOPPING"):
+        print(f"Starting Databricks warehouse {warehouse_id} (state={state})...")
+        start_req = urllib.request.Request(
+            f"{workspace}/api/2.0/sql/warehouses/{warehouse_id}/start",
+            data=b"{}",
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(start_req, timeout=15):
+                pass
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")
+            print(f"Databricks warehouse start HTTP {e.code} for {warehouse_id}: {err_body}")
+            if e.code in (401, 403):
+                return
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        time.sleep(poll_interval_s)
+        info = _get_warehouse_status(workspace, warehouse_id, token)
+        if info is None:
+            return
+        state = info.get("state")
+        health = info.get("health") or {}
+        state_message = info.get("state_message") or ""
+        if state == "RUNNING":
+            print(f"Databricks warehouse {warehouse_id} is RUNNING.")
+            return
+        if state in ("DELETED", "DELETING") or health.get("status") == "FAILED":
+            raise RuntimeError(
+                f"Databricks warehouse {warehouse_id} failed (state={state}, health={health}): {state_message}"
+            )
+
+    raise RuntimeError(
+        f"Timed out waiting for Databricks warehouse {warehouse_id} to start "
+        f"(last state={state}, health={health}, message={state_message})"
+    )
+
 
 @st.cache_data(ttl=600, show_spinner=False)
 def get_sbis_revenue(start_date, end_date):
@@ -64,6 +143,7 @@ def get_sbis_revenue(start_date, end_date):
         
     dbx = dict(st.secrets['databricks'])
     token = dbx.get('token')
+    token = str(token).strip() if token else None
     client_id = dbx.get('client_id')
     client_secret = dbx.get('client_secret')
 
@@ -89,6 +169,8 @@ def get_sbis_revenue(start_date, end_date):
             headers={"Content-Type": "application/x-www-form-urlencoded", "Authorization": f"Basic {basic}"},
         )
         token = _urlopen_json(req)["access_token"]
+
+    _ensure_warehouse_running(workspace, warehouse_id, token)
             
     # Update table name to the one provided by the user
     table_name = "workspace.default.daily_sales_v2"
@@ -103,7 +185,7 @@ def get_sbis_revenue(start_date, end_date):
     payload = json.dumps({
         "statement": query,
         "warehouse_id": warehouse_id,
-        "wait_timeout": "50s",
+        "wait_timeout": "10s",
         "on_wait_timeout": "CONTINUE",
     }).encode()
     
@@ -113,7 +195,35 @@ def get_sbis_revenue(start_date, end_date):
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
         method="POST",
     )
-    result = _urlopen_json(req)
+
+    max_attempts = 3
+    result = None
+    for attempt in range(max_attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                result = json.loads(resp.read())
+            break
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")
+            print(f"Databricks API HTTP {e.code} (attempt {attempt + 1}/{max_attempts}) for {req.full_url}: {err_body}")
+            is_warehouse_400 = (
+                e.code == 400 and "could not be processed by the warehouse" in err_body.lower()
+            )
+            is_retryable = is_warehouse_400 or e.code in (429, 500, 502, 503, 504)
+            if is_retryable and attempt < max_attempts - 1:
+                if is_warehouse_400:
+                    _ensure_warehouse_running(workspace, warehouse_id, token, timeout_s=60)
+                delay = 3 * (2 ** attempt)
+                print(f"Retrying Databricks SQL statement in {delay}s...")
+                time.sleep(delay)
+                continue
+
+            diag = ""
+            if is_warehouse_400:
+                info = _get_warehouse_status(workspace, warehouse_id, token)
+                if info is not None:
+                    diag = f", state={info.get('state')}, health={info.get('health')}"
+            raise RuntimeError(f"Databricks API HTTP {e.code} (warehouse={warehouse_id}{diag}): {err_body}") from e
         
     statement_id = result.get("statement_id")
     print(f"Databricks query submitted. Statement ID: {statement_id}. Initial state: {result.get('status', {}).get('state')}")
@@ -125,7 +235,7 @@ def get_sbis_revenue(start_date, end_date):
             headers={"Authorization": f"Bearer {token}"},
             method="GET",
         )
-        result = _urlopen_json(poll_req)
+        result = _urlopen_json(poll_req, timeout=30)
             
     if result.get("status", {}).get("state") != "SUCCEEDED":
         raise Exception(f"Databricks SQL error: {result.get('status')}")
