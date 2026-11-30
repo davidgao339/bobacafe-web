@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Отчет 2026-11-23 – 2026-11-29 | Боба Кролик</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<style>
+:root {
+  --bg:           #F5F5F7;
+  --bg-subtle:    #EBEBEF;
+  --surface:      #FFFFFF;
+  --border:       #D1D1D6;
+  --border-light: #E5E5EA;
+  --text-1:       #1C1C1E;
+  --text-2:       #636366;
+  --text-3:       #8E8E93;
+  --brand:        #FF453A;
+  --brand-light:  #FFF1F0;
+  --success-bg:   #E3F8E8;
+  --success-text: #197A3B;
+  --danger-bg:    #FFEBEA;
+  --danger-text:  #D70015;
+  --warning-bg:   #FFF4E5;
+  --warning-text: #B35C00;
+  --card-shadow:  0 2px 14px rgba(0, 0, 0, 0.04), 0 0 0 1px #E5E5EA;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text-1);
+  font-size: 15px;
+  line-height: 1.6;
+}
+nav {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border-light);
+  height: 68px;
+  padding: 0 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+}
+.nav-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text-1);
+  text-decoration: none;
+  letter-spacing: -0.02em;
+}
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.nav-link {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  text-decoration: none;
+  padding: 8px 16px;
+  border-radius: 8px;
+  transition: all .15s ease;
+}
+.nav-link:hover {
+  background: var(--bg-subtle);
+  color: var(--text-1);
+}
+.nav-link.active {
+  background: var(--brand-light);
+  color: var(--brand);
+  font-weight: 700;
+}
+.nav-tag {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--brand);
+  background: var(--brand-light);
+  border: 1px solid var(--brand);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+.container {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 40px 24px 80px;
+}
+.report-card {
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  border-radius: 16px;
+  box-shadow: var(--card-shadow);
+  padding: 44px 52px;
+}
+@media (max-width: 768px) {
+  .report-card { padding: 24px 18px; }
+  nav { padding: 0 16px; }
+}
+
+/* Typography & Headers */
+#report-content h1 {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--text-1);
+  letter-spacing: -0.02em;
+  border-bottom: 2px solid var(--border-light);
+  padding-bottom: 14px;
+  margin-bottom: 24px;
+}
+#report-content h2 {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-1);
+  letter-spacing: -0.01em;
+  border-bottom: 1px solid var(--border-light);
+  padding-bottom: 10px;
+  margin-top: 40px;
+  margin-bottom: 18px;
+}
+#report-content h3 {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-2);
+  margin-top: 28px;
+  margin-bottom: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+#report-content p {
+  margin-bottom: 16px;
+  color: var(--text-2);
+  line-height: 1.65;
+}
+#report-content hr {
+  border: none;
+  border-top: 1px solid var(--border-light);
+  margin: 36px 0;
+}
+
+/* Tables (Neo-Editorial Precision) */
+#report-content table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 20px 0 32px;
+  font-size: 14px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-light);
+  font-variant-numeric: tabular-nums;
+}
+#report-content th {
+  font-family: 'Space Grotesk', sans-serif;
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  font-weight: 700;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-bottom: 1px solid var(--border-light);
+  padding: 12px 16px;
+  text-align: left;
+  white-space: nowrap;
+}
+#report-content td {
+  border-bottom: 1px solid var(--border-light);
+  padding: 11px 16px;
+  color: var(--text-1);
+}
+#report-content tr:last-child td {
+  border-bottom: none;
+}
+#report-content tr:hover td {
+  background: var(--brand-light);
+}
+
+/* Monospace & Code */
+#report-content code {
+  font-family: 'JetBrains Mono', monospace;
+  background: var(--bg-subtle);
+  padding: 3px 7px;
+  border-radius: 4px;
+  font-size: 13px;
+  border: 1px solid var(--border-light);
+}
+#report-content em {
+  color: var(--text-3);
+  font-style: italic;
+}
+
+footer {
+  text-align: center;
+  padding: 40px 24px;
+  font-size: 13px;
+  color: var(--text-3);
+  border-top: 1px solid var(--border-light);
+  margin-top: 60px;
+}
+footer a { color: var(--brand); text-decoration: none; font-weight: 600; }
+footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div style="display:flex; align-items:center; gap:16px;">
+    <a href="https://bobacafe.net/internal/" class="nav-brand">🧋 Боба Кролик</a>
+    <span class="nav-tag">Executive Portal</span>
+  </div>
+  <div class="nav-links">
+    <a href="https://bobacafe.net/internal/" class="nav-link">← Портал</a>
+    <a href="https://bobacafe.net/internal/weekly/" class="nav-link active">📊 Еженедельный отчет</a>
+  </div>
+</nav>
+
+<div class="container">
+  <div class="report-card">
+    <div id="report-content"></div>
+  </div>
+</div>
+
+<footer>
+  <a href="https://bobacafe.net/internal/">← Внутренний портал</a> &nbsp;·&nbsp;
+  Боба Кролик &copy; 2026 — Только для сотрудников сети
+</footer>
+
+<script>
+  const md = `# Weekly Business & Operational Report: 2026-11-23 to 2026-11-29
+
+_Generated: 2026-11-30 05:40_
+
+---
+
+
+## 1. Sales & Store Performance
+
+| Metric | This Week | Prior Week | WoW % | 4W Avg (Wkly) | vs. 4W Avg | Net Impact | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Total Revenue | ₽128,909 | ₽277,734 | ↓ 53.6% | ₽336,830 | ↓ 61.7% | -₽148,825 | 🔴 Underperforming |
+| Total Orders (Traffic) | 234 | 491 | ↓ 52.3% | – | – | -257 orders | 🟢 Traffic-Led |
+| Avg Ticket (Check Size) | ₽464 | ₽502 | ↓ 7.5% | – | – | ₽37 | ⚪ Stable |
+
+
+### Store Performance Matrix
+
+_Evaluates both Week-over-Week (WoW) and 4-Week Rolling Average to filter out one-week volatility._
+
+| store | this_week | prior_week | 4w_avg | wow | vs_4w_avg | net_impact | share | status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| НОВО КП | ₽49,900 | ₽101,014 | ₽114,086 | ↓ 50.6% | ↓ 56.3% | -₽51,114 | 38.7% | 🔴 Underperforming |
+| ГАЛЕРЕЯ | ₽37,740 | ₽62,295 | ₽86,665 | ↓ 39.4% | ↓ 56.5% | -₽24,555 | 29.3% | 🔴 Underperforming |
+| БОН ПАССАЖ | ₽22,180 | ₽36,224 | ₽44,600 | ↓ 38.8% | ↓ 50.3% | -₽14,044 | 17.2% | 🔴 Underperforming |
+| ГРИН ПАРК | ₽19,089 | ₽69,336 | ₽81,158 | ↓ 72.5% | ↓ 76.5% | -₽50,247 | 14.8% | 🔴 Underperforming |
+| ЧЕРНОМОРСКИЙ | ₽0 | ₽8,865 | ₽10,321 | ↓ 100.0% | ↓ 100.0% | -₽8,865 | 0.0% | ⚪ Inactive |
+
+- ⚠️ **Action Needed:** ГРИН ПАРК, БОН ПАССАЖ, ГАЛЕРЕЯ, НОВО КП
+
+
+### Traffic (Orders) vs. Ticket (Avg Basket) by Store
+
+_Decomposes store revenue changes into Customer Traffic (Order Count) vs. Check Size (Avg Basket)._
+
+| store | orders_this_wk | orders_prior_wk | orders_wow | ticket_this_wk | ticket_prior_wk | ticket_wow | primary_driver |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| НОВО КП | 97 | 185 | ↓ 47.6% | ₽449 | ₽499 | ↓ 10.0% | 🔴 Traffic & Ticket Slump |
+| ГАЛЕРЕЯ | 51 | 95 | ↓ 46.3% | ₽511 | ₽500 | ↑ 2.2% | 💳 Ticket (+2%) |
+| БОН ПАССАЖ | 46 | 69 | ↓ 33.3% | ₽470 | ₽525 | ↓ 10.5% | 🔴 Traffic & Ticket Slump |
+| ГРИН ПАРК | 40 | 131 | ↓ 69.5% | ₽433 | ₽468 | ↓ 7.5% | 🔴 Traffic & Ticket Slump |
+| ЧЕРНОМОРСКИЙ | 0 | 27 | ↓ 100.0% | ₽0 | ₽328 | ↓ 100.0% | 🔴 Traffic & Ticket Slump |
+
+### Weekday (Mon–Thu) vs. Weekend (Fri–Sun) Dynamics
+
+_Isolates weekday baseline trends from weekend weather/event volatility._
+
+| store | weekday_rev | weekday_prior | weekday_wow | weekend_rev | weekend_prior | weekend_wow | weekend_share | pattern |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| НОВО КП | ₽40,930 | ₽45,940 | ↓ 10.9% | ₽8,970 | ₽55,074 | ↓ 83.7% | 18.0% | ❄️ Full Slump |
+| ГАЛЕРЕЯ | ₽28,590 | ₽28,315 | ↑ 1.0% | ₽9,150 | ₽33,980 | ↓ 73.1% | 24.2% | ⚪ Balanced |
+| БОН ПАССАЖ | ₽16,020 | ₽14,324 | ↑ 11.8% | ₽6,160 | ₽21,900 | ↓ 71.9% | 27.8% | 🌤️ Weekend Drag |
+| ГРИН ПАРК | ₽12,449 | ₽20,361 | ↓ 38.9% | ₽6,640 | ₽48,975 | ↓ 86.4% | 34.8% | ❄️ Full Slump |
+| ЧЕРНОМОРСКИЙ | ₽0 | ₽0 | – | ₽0 | ₽8,865 | ↓ 100.0% | 0.0% | ⚪ Balanced |
+
+### Channel Distribution
+
+| payment_type | this_week | prior_week | share | wow | net_impact |
+| --- | --- | --- | --- | --- | --- |
+| card | ₽85,319 | ₽193,570 | 66.2% | ↓ 55.9% | -₽108,251 |
+| online | ₽21,180 | ₽31,430 | 16.4% | ↓ 32.6% | -₽10,250 |
+| cash | ₽17,750 | ₽42,104 | 13.8% | ↓ 57.8% | -₽24,354 |
+| other | ₽4,660 | ₽10,630 | 3.6% | ↓ 56.2% | -₽5,970 |
+
+### Channel Breakdown by Store
+
+
+**НОВО КП** — total ₽49,900
+
+| channel | this_week | prior_week | share | wow | net_impact |
+| --- | --- | --- | --- | --- | --- |
+| card | ₽30,300 | ₽67,620 | 60.7% | ↓ 55.2% | -₽37,320 |
+| cash | ₽8,090 | ₽19,154 | 16.2% | ↓ 57.8% | -₽11,064 |
+| online | ₽7,200 | ₽8,670 | 14.4% | ↓ 17.0% | -₽1,470 |
+| other | ₽4,310 | ₽5,570 | 8.6% | ↓ 22.6% | -₽1,260 |
+
+**ГАЛЕРЕЯ** — total ₽37,740
+
+| channel | this_week | prior_week | share | wow | net_impact |
+| --- | --- | --- | --- | --- | --- |
+| card | ₽21,730 | ₽38,045 | 57.6% | ↓ 42.9% | -₽16,315 |
+| online | ₽11,660 | ₽14,750 | 30.9% | ↓ 20.9% | -₽3,090 |
+| cash | ₽4,350 | ₽7,610 | 11.5% | ↓ 42.8% | -₽3,260 |
+| other | ₽0 | ₽1,890 | 0.0% | ↓ 100.0% | -₽1,890 |
+
+**БОН ПАССАЖ** — total ₽22,180
+
+| channel | this_week | prior_week | share | wow | net_impact |
+| --- | --- | --- | --- | --- | --- |
+| card | ₽17,220 | ₽27,104 | 77.6% | ↓ 36.5% | -₽9,884 |
+| cash | ₽4,400 | ₽7,560 | 19.8% | ↓ 41.8% | -₽3,160 |
+| online | ₽560 | ₽0 | 2.5% | – | +₽560 |
+| other | ₽0 | ₽1,560 | 0.0% | ↓ 100.0% | -₽1,560 |
+
+**ГРИН ПАРК** — total ₽19,089
+
+| channel | this_week | prior_week | share | wow | net_impact |
+| --- | --- | --- | --- | --- | --- |
+| card | ₽16,069 | ₽55,206 | 84.2% | ↓ 70.9% | -₽39,137 |
+| online | ₽1,760 | ₽8,010 | 9.2% | ↓ 78.0% | -₽6,250 |
+| cash | ₽910 | ₽6,120 | 4.8% | ↓ 85.1% | -₽5,210 |
+| other | ₽350 | ₽0 | 1.8% | – | +₽350 |
+
+**ЧЕРНОМОРСКИЙ** — total ₽0
+
+| channel | this_week | prior_week | share | wow | net_impact |
+| --- | --- | --- | --- | --- | --- |
+| card | ₽0 | ₽5,595 | 0.0% | ↓ 100.0% | -₽5,595 |
+| cash | ₽0 | ₽1,660 | 0.0% | ↓ 100.0% | -₽1,660 |
+| online | ₽0 | ₽0 | 0.0% | – | ₽0 |
+| other | ₽0 | ₽1,610 | 0.0% | ↓ 100.0% | -₽1,610 |
+
+---
+
+
+## 2. Basket Size & Attach Intelligence
+
+_Excludes Non-Fiscal and online orders. Returns net into revenue numerator without inflating order count._
+
+**Chain-Wide Avg Basket:** ₽464  **WoW:** ↓ 7.5% (-₽37)
+
+| store | avg_basket | prior_basket | orders | wow | net_change |
+| --- | --- | --- | --- | --- | --- |
+| ГАЛЕРЕЯ | ₽511 | ₽500 | 51 | ↑ 2.2% | +₽11 |
+| БОН ПАССАЖ | ₽470 | ₽525 | 46 | ↓ 10.5% | -₽55 |
+| НОВО КП | ₽449 | ₽499 | 97 | ↓ 10.0% | -₽50 |
+| ГРИН ПАРК | ₽433 | ₽468 | 40 | ↓ 7.5% | -₽35 |
+| ЧЕРНОМОРСКИЙ | ₽0 | ₽328 | 0 | ↓ 100.0% | -₽328 |
+
+### Attach Rates & Upsell Opportunity Gap
+
+_Measures cross-sell effectiveness on drink orders. **Top-Quartile Food Attach Benchmark: 17.0%** (Avg food/dessert ticket: ₽245)._
+
+| store | drink_orders | food_attach | food_attach_wow | topping_attach | topping_attach_wow | multi_drink_pct | upsell_opportunity_₽ |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| НОВО КП | 81 | 9.9% | ↓ 9.4% | 0.0% | ↓ 100.0% | 84.0% | +₽1,415 / wk |
+| ГАЛЕРЕЯ | 45 | 11.1% | ↓ 31.6% | 6.7% | ↑ 433.3% | 84.4% | +₽650 / wk |
+| БОН ПАССАЖ | 39 | 15.4% | ↑ 25.0% | 0.0% | ↓ 100.0% | 76.9% | ✓ Top Tier |
+| ГРИН ПАРК | 32 | 21.9% | ↑ 91.8% | 0.0% | – | 75.0% | ✓ Top Tier |
+
+💡 **Network Upsell Opportunity:** **+₽2,220 / week** left on the table across under-attaching stores if brought to the 75th percentile benchmark.
+
+
+---
+
+
+## 3. Product Health & Menu Mix
+
+
+### Category Distribution
+
+| category | revenue | prior_revenue | share | qty | wow | net_impact |
+| --- | --- | --- | --- | --- | --- | --- |
+| Drink | ₽104,624 | ₽220,518 | 77.7% | 293 | ↓ 52.6% | -₽115,894 |
+| Food | ₽13,295 | ₽27,818 | 9.9% | 39 | ↓ 52.2% | -₽14,523 |
+| Dessert | ₽12,790 | ₽23,980 | 9.5% | 59 | ↓ 46.7% | -₽11,190 |
+| Other | ₽3,890 | ₽7,518 | 2.9% | 13 | ↓ 48.3% | -₽3,628 |
+| Toppings & Modifiers | ₽100 | ₽150 | 0.1% | 2 | ↓ 33.3% | -₽50 |
+
+### Subcategory Distribution
+
+_Featured products (★) shown as a separate group within each subcategory._
+
+| category | group | revenue | share | qty | wow | net_impact |
+| --- | --- | --- | --- | --- | --- | --- |
+| Dessert | Cookie | ₽750 | 0.6% | 15 | ↓ 34.8% | -₽400 |
+| Dessert | Mochi | ₽12,040 | 8.9% | 44 | ↓ 47.3% | -₽10,790 |
+| Drink | Add-in | ₽270 | 0.2% | 5 | ↓ 27.0% | -₽100 |
+| Drink | Bubble tea | ₽8,320 | 6.2% | 23 | ↓ 50.6% | -₽8,535 |
+| Drink | Cocktail | ₽830 | 0.6% | 2 | ↓ 75.7% | -₽2,590 |
+| Drink | Coffee ★ | ₽14,620 | 10.9% | 37 | ↓ 52.5% | -₽16,160 |
+| Drink | Coffee | ₽11,130 | 8.3% | 39 | ↓ 37.9% | -₽6,785 |
+| Drink | Lemonade ★ | ₽14,420 | 10.7% | 37 | ↓ 52.1% | -₽15,690 |
+| Drink | Lemonade | ₽0 | 0.0% | 0 | ↓ 100.0% | -₽400 |
+| Drink | Milk ★ | ₽31,034 | 23.0% | 73 | ↓ 55.0% | -₽38,004 |
+| Drink | Other Drinks | ₽20,220 | 15.0% | 62 | ↓ 54.0% | -₽23,750 |
+| Drink | Syrup | ₽100 | 0.1% | 2 | ↑ 100.0% | +₽50 |
+| Drink | Tea ★ | ₽2,280 | 1.7% | 6 | ↓ 40.0% | -₽1,520 |
+| Drink | Tea | ₽1,200 | 0.9% | 3 | ↓ 57.1% | -₽1,600 |
+| Drink | Topping | ₽200 | 0.1% | 4 | ↓ 80.2% | -₽810 |
+| Food | Corn dog | ₽10,120 | 7.5% | 26 | ↓ 59.2% | -₽14,670 |
+| Food | Pancakes | ₽2,225 | 1.7% | 10 | ↓ 16.0% | -₽423 |
+| Food | Snacks | ₽950 | 0.7% | 3 | ↑ 150.0% | +₽570 |
+| Other | Miscellaneous | ₽3,890 | 2.9% | 13 | ↓ 48.3% | -₽3,628 |
+| Toppings & Modifiers | Add-ons | ₽100 | 0.1% | 2 | ↓ 33.3% | -₽50 |
+
+### Product Sales
+
+_Grouped by subcategory; featured products (★) listed first within each group._
+
+| category | group | product_display | qty | revenue | net_impact | % of cat | wow |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Dessert | Cookie | Печенье с предсказаниями / Fortune Cookie | 15 | ₽750 | -₽400 | 5.9% | ↓ 34.8% |
+| Dessert | Mochi | Моти Орео / Mochi Oreo | 19 | ₽5,320 | -₽3,800 | 41.6% | ↓ 41.7% |
+| Dessert | Mochi | Моти Нутелла / Mochi Nutella | 15 | ₽4,200 | -₽3,160 | 32.8% | ↓ 42.9% |
+| Dessert | Mochi | Моти Лесные ягоды / Mochi Wild Berries | 8 | ₽1,960 | -₽1,930 | 15.3% | ↓ 49.6% |
+| Dessert | Mochi | Моти Манго / Mochi Mango | 2 | ₽560 | -₽1,900 | 4.4% | ↓ 77.2% |
+| Drink | Add-in | Безлатнозное коровье молоко (Пармалат) / Lactose-free Milk | 3 | ₽150 | -₽100 | 0.1% | ↓ 40.0% |
+| Drink | Add-in | Двойной шот / Double shot | 2 | ₽120 | ₽0 | 0.1% | → 0.0% |
+| Drink | Bubble tea | Лавандовый чай / Lavender tea | 6 | ₽2,100 | -₽1,050 | 2.0% | ↓ 33.3% |
+| Drink | Bubble tea | Соленая карамель чай / Salted caramel tea | 5 | ₽1,920 | -₽80 | 1.8% | ↓ 4.0% |
+| Drink | Bubble tea | Мятное яблоко чай / Mint apple tea | 4 | ₽1,400 | -₽2,100 | 1.3% | ↓ 60.0% |
+| Drink | Bubble tea | Лаймовый чай / Lime tea | 3 | ₽1,050 | +₽350 | 1.0% | ↑ 50.0% |
+| Drink | Bubble tea | Айс-ти Малина (чай) / Raspberry Ice Tea | 3 | ₽1,050 | -₽1,855 | 1.0% | ↓ 63.9% |
+| Drink | Bubble tea | Смородина мята чай / Currant mint tea | 1 | ₽400 | -₽3,400 | 0.4% | ↓ 89.5% |
+| Drink | Bubble tea | Остров манго чай / Island Mango Tea | 1 | ₽400 | -₽400 | 0.4% | ↓ 50.0% |
+| Drink | Cocktail | Единорожек Коктейль / Unicorn Cocktail | 1 | ₽450 | +₽450 | 0.4% | – |
+| Drink | Cocktail | Принцесса Персиков Коктейль / Peach Princess Cocktail | 1 | ₽380 | -₽3,040 | 0.4% | ↓ 88.9% |
+| Drink | Coffee ★ | Айс Латте Соленая Карамель / Ice Latte Salted Caramel | 16 | ₽6,080 | -₽6,460 | 5.8% | ↓ 51.5% |
+| Drink | Coffee ★ | Тирамису кофе / Tiramisu Coffee | 12 | ₽4,560 | -₽4,750 | 4.4% | ↓ 51.0% |
+| Drink | Coffee ★ | Сникерс кофе / Snickers Coffee | 8 | ₽3,600 | -₽4,950 | 3.4% | ↓ 57.9% |
+| Drink | Coffee ★ | Айс Латте Малина / Ice Latte Raspberry | 1 | ₽380 | ₽0 | 0.4% | → 0.0% |
+| Drink | Coffee | Капучино / Cappuccino | 17 | ₽4,250 | +₽1,000 | 4.1% | ↑ 30.8% |
+| Drink | Coffee | Корейский кофе / Korean Coffee | 7 | ₽2,800 | -₽3,200 | 2.7% | ↓ 53.3% |
+| Drink | Coffee | Бамбл / Bumble | 4 | ₽1,600 | -₽400 | 1.5% | ↓ 20.0% |
+| Drink | Coffee | Американо / Americano | 5 | ₽750 | -₽1,050 | 0.7% | ↓ 58.3% |
+| Drink | Coffee | Латте / Latte | 3 | ₽750 | -₽2,125 | 0.7% | ↓ 73.9% |
+| Drink | Coffee | Айс Латте Шоколадное печенье / Ice Latte Chocolate Cookie | 1 | ₽380 | -₽760 | 0.4% | ↓ 66.7% |
+| Drink | Coffee | Раф имбирный пряник / Raf Gingerbread | 1 | ₽350 | +₽350 | 0.3% | – |
+| Drink | Coffee | Флэт Уайт / Flat White | 1 | ₽250 | -₽250 | 0.2% | ↓ 50.0% |
+| Drink | Lemonade ★ | Лаймовое яблоко лимонад / Lime Apple Lemonade | 9 | ₽3,420 | -₽2,660 | 3.3% | ↓ 43.8% |
+| Drink | Lemonade ★ | Лазурная бухта лимонад / Azure Bay Lemonade | 7 | ₽2,800 | -₽2,200 | 2.7% | ↓ 44.0% |
+| Drink | Lemonade ★ | Соник лимонад / Sonic Lemonade | 6 | ₽2,400 | -₽2,000 | 2.3% | ↓ 45.5% |
+| Drink | Lemonade ★ | Малиновый закат лимонад / Raspberry Sunset Lemonade | 6 | ₽2,280 | -₽2,280 | 2.2% | ↓ 50.0% |
+| Drink | Lemonade ★ | Красный дракон лимонад / Red Dragon Lemonade | 4 | ₽1,520 | -₽950 | 1.5% | ↓ 38.5% |
+| Drink | Lemonade ★ | Восходящее солнце лимонад / Rising Sun Lemonade | 3 | ₽1,200 | -₽2,400 | 1.1% | ↓ 66.7% |
+| Drink | Lemonade ★ | Мармеладный мишка лимонад / Gummy Bear Lemonade | 2 | ₽800 | -₽3,200 | 0.8% | ↓ 80.0% |
+| Drink | Milk ★ | Тигр карамельный Коктейль / Tiger Caramel | 14 | ₽5,244 | -₽7,296 | 5.0% | ↓ 58.2% |
+| Drink | Milk ★ | Чжун Ли шоколадный Коктейль / Zhong Li Chocolate | 11 | ₽4,950 | ₽0 | 4.7% | → 0.0% |
+| Drink | Milk ★ | Малина-банан Коктейль / Raspberry-Banana | 13 | ₽4,940 | -₽4,560 | 4.7% | ↓ 48.0% |
+| Drink | Milk ★ | Шоко-банан Коктейль / Choco-Banana | 9 | ₽4,050 | -₽1,350 | 3.9% | ↓ 25.0% |
+| Drink | Milk ★ | Голубой Бабл-гам Коктейль / Blue Bubblegum | 7 | ₽3,150 | -₽8,460 | 3.0% | ↓ 72.9% |
+| Drink | Milk ★ | Хеллоу Китти Коктейль / Hello Kitty | 7 | ₽3,150 | -₽7,425 | 3.0% | ↓ 70.2% |
+| Drink | Milk ★ | Банановая матча Коктейль / Banana Matcha | 6 | ₽2,700 | -₽3,150 | 2.6% | ↓ 53.8% |
+| Drink | Milk ★ | Куроми Коктейль / Kuromi | 3 | ₽1,500 | -₽4,000 | 1.4% | ↓ 72.7% |
+| Drink | Milk ★ | Крем Брюле Коктейль / Crème Brûlée | 3 | ₽1,350 | -₽1,763 | 1.3% | ↓ 56.6% |
+| Drink | Other Drinks | Вишневая кислинка лимонад | 7 | ₽2,800 | -₽400 | 2.7% | ↓ 12.5% |
+| Drink | Other Drinks | Моти Рафаэлло | 10 | ₽2,800 | -₽3,020 | 2.7% | ↓ 51.9% |
+| Drink | Other Drinks | Моти Банан в шоколаде | 10 | ₽2,660 | -₽2,400 | 2.5% | ↓ 47.4% |
+| Drink | Other Drinks | Секретный лимонад (Персиковая жвачка) | 4 | ₽1,600 | +₽800 | 1.5% | ↑ 100.0% |
+| Drink | Other Drinks | (Синий шторм) Шторм на пляже Коктейль | 3 | ₽1,350 | -₽2,250 | 1.3% | ↓ 62.5% |
+| Drink | Other Drinks | Манго Танго лимонад (ВСЕГДА СО ЛЬДОМ В БЛЕНДЕРЕ) | 3 | ₽1,350 | -₽4,500 | 1.3% | ↓ 76.9% |
+| Drink | Other Drinks | Моти Сливочный | 5 | ₽1,120 | -₽1,870 | 1.1% | ↓ 62.5% |
+| Drink | Other Drinks | Моти Клубника в белом шоколаде | 4 | ₽840 | +₽560 | 0.8% | ↑ 200.0% |
+| Drink | Other Drinks | Мокка фраппучино (ВСЕГДА СО ЛЬДОМ В БЛЕНДЕРЕ) | 2 | ₽800 | -₽5,000 | 0.8% | ↓ 86.2% |
+| Drink | Other Drinks | Райский Лимонад | 2 | ₽800 | -₽3,000 | 0.8% | ↓ 78.9% |
+| Drink | Other Drinks | Секретный лимонад (Розовый грейпфрут) | 2 | ₽800 | +₽800 | 0.8% | – |
+| Drink | Other Drinks | Тигровый Кофе | 2 | ₽800 | +₽800 | 0.8% | – |
+| Drink | Other Drinks | Айс Латте Вишня в шоколаде | 2 | ₽760 | -₽190 | 0.7% | ↓ 20.0% |
+| Drink | Other Drinks | Айс Латте Ваниль | 1 | ₽380 | ₽0 | 0.4% | → 0.0% |
+| Drink | Other Drinks | Айс Латте Мята | 1 | ₽380 | -₽1,140 | 0.4% | ↓ 75.0% |
+| Drink | Other Drinks | Пряный кофе | 1 | ₽350 | ₽0 | 0.3% | → 0.0% |
+| Drink | Other Drinks | Раф | 1 | ₽350 | -₽350 | 0.3% | ↓ 50.0% |
+| Drink | Other Drinks | Моти Бабл-гам | 1 | ₽140 | +₽140 | 0.1% | – |
+| Drink | Other Drinks | Моти Таро | 1 | ₽140 | +₽140 | 0.1% | – |
+| Drink | Syrup | Сироп шоколад (10 мл) / Chocolate Syrup | 2 | ₽100 | +₽100 | 0.1% | – |
+| Drink | Tea ★ | Бабл ти Лесные ягоды (чай) / Bubble Tea Wild Berries | 6 | ₽2,280 | -₽1,520 | 2.2% | ↓ 40.0% |
+| Drink | Tea | Бабл-ти Сочная маракуйя (чай) / Bubble Tea Juicy Passion Fruit | 3 | ₽1,200 | -₽1,600 | 1.1% | ↓ 57.1% |
+| Drink | Topping | Порция тапиоки / Tapioca Portion | 4 | ₽200 | -₽350 | 0.2% | ↓ 63.6% |
+| Food | Corn dog | Корн-дог 50/50 / Corn Dog 50/50 | 12 | ₽4,800 | -₽4,600 | 36.1% | ↓ 48.9% |
+| Food | Corn dog | Корн-дог с сыром / Corn Dog Cheese | 9 | ₽3,420 | -₽6,080 | 25.7% | ↓ 64.0% |
+| Food | Corn dog | Корн-дог сосиска / Corn Dog Sausage | 5 | ₽1,900 | -₽3,990 | 14.3% | ↓ 67.7% |
+| Food | Pancakes | Блинчики с нутеллой (2шт) / Pancakes Nutella (×2) | 5 | ₽1,250 | -₽83 | 9.4% | ↓ 6.2% |
+| Food | Pancakes | Блинчики с орео (2шт) / Pancakes Oreo (×2) | 3 | ₽475 | +₽285 | 3.6% | ↑ 150.0% |
+| Food | Pancakes | Блинчики сливочные (2шт) / Pancakes Cream (×2) | 1 | ₽250 | ₽0 | 1.9% | → 0.0% |
+| Food | Pancakes | Блинчики с мясом (2шт) / Pancakes Meat (×2) | 1 | ₽250 | -₽125 | 1.9% | ↓ 33.3% |
+| Food | Snacks | Корн-дог Сникерс | 3 | ₽950 | +₽570 | 7.1% | ↑ 150.0% |
+| Other | Miscellaneous | Чизбургер Говядина | 5 | ₽1,750 | +₽1,050 | 45.0% | ↑ 150.0% |
+| Other | Miscellaneous | Айс-матча Ваниль | 3 | ₽1,200 | -₽1,600 | 30.8% | ↓ 57.1% |
+| Other | Miscellaneous | Киви-банан | 2 | ₽760 | -₽2,888 | 19.5% | ↓ 79.2% |
+| Other | Miscellaneous | Вода со льдом в стакане | 2 | ₽100 | -₽150 | 2.6% | ↓ 60.0% |
+| Other | Miscellaneous | Мороженое 1 шарик | 1 | ₽80 | +₽80 | 2.1% | – |
+| Other | Miscellaneous | Chocolate Cookie Syrup | 0 | ₽0 | -₽50 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | Coconut Pieces Portion | 0 | ₽0 | -₽100 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | Juice Balls Portion | 0 | ₽0 | -₽150 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | Mint in the Clouds Lemonade | 0 | ₽0 | -₽400 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | Pancakes Condensed Milk (×2) | 0 | ₽0 | -₽250 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | Pancakes Raffaello (×2) | 0 | ₽0 | -₽250 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | Raf Coconut | 0 | ₽0 | -₽350 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | Rainbow Jelly | 0 | ₽0 | -₽210 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | Айс Латте Лаванда | 0 | ₽0 | -₽2,470 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | Секретный лимонад (Манго-мохито) | 0 | ₽0 | -₽400 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | Сироп манго (10 мл) | 0 | ₽0 | -₽50 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | Сироп сол. карамель (10 мл) | 0 | ₽0 | -₽100 | 0.0% | ↓ 100.0% |
+| Other | Miscellaneous | ЭСПРЕССО ДОП. ШОТ | 0 | ₽0 | -₽120 | 0.0% | ↓ 100.0% |
+| Toppings & Modifiers | Add-ons | Сироп малина (10 мл) | 1 | ₽50 | +₽50 | 50.0% | – |
+| Toppings & Modifiers | Add-ons | Сироп мята (10 мл) | 1 | ₽50 | +₽50 | 50.0% | – |
+
+### Menu Decision Signals & Rationalization
+
+_Automated menu recommendations based on product velocity, category share, and growth trajectory._
+
+| action | product | category | subcategory | revenue | wow | net_impact | rationale |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ⚠️ Review / Demote | Айс Латте Соленая Карамель / Ice Latte Salted Caramel | Drink | Coffee | ₽6,080 | ↓ 51.5% | -₽6,460 | Featured item losing momentum (-52% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Тигр карамельный Коктейль / Tiger Caramel | Drink | Milk | ₽5,244 | ↓ 58.2% | -₽7,296 | Featured item losing momentum (-58% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Малина-банан Коктейль / Raspberry-Banana | Drink | Milk | ₽4,940 | ↓ 48.0% | -₽4,560 | Featured item losing momentum (-48% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Тирамису кофе / Tiramisu Coffee | Drink | Coffee | ₽4,560 | ↓ 51.0% | -₽4,750 | Featured item losing momentum (-51% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Шоко-банан Коктейль / Choco-Banana | Drink | Milk | ₽4,050 | ↓ 25.0% | -₽1,350 | Featured item losing momentum (-25% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Сникерс кофе / Snickers Coffee | Drink | Coffee | ₽3,600 | ↓ 57.9% | -₽4,950 | Featured item losing momentum (-58% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Лаймовое яблоко лимонад / Lime Apple Lemonade | Drink | Lemonade | ₽3,420 | ↓ 43.8% | -₽2,660 | Featured item losing momentum (-44% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Голубой Бабл-гам Коктейль / Blue Bubblegum | Drink | Milk | ₽3,150 | ↓ 72.9% | -₽8,460 | Featured item losing momentum (-73% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Хеллоу Китти Коктейль / Hello Kitty | Drink | Milk | ₽3,150 | ↓ 70.2% | -₽7,425 | Featured item losing momentum (-70% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Лазурная бухта лимонад / Azure Bay Lemonade | Drink | Lemonade | ₽2,800 | ↓ 44.0% | -₽2,200 | Featured item losing momentum (-44% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Банановая матча Коктейль / Banana Matcha | Drink | Milk | ₽2,700 | ↓ 53.8% | -₽3,150 | Featured item losing momentum (-54% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Соник лимонад / Sonic Lemonade | Drink | Lemonade | ₽2,400 | ↓ 45.5% | -₽2,000 | Featured item losing momentum (-45% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Малиновый закат лимонад / Raspberry Sunset Lemonade | Drink | Lemonade | ₽2,280 | ↓ 50.0% | -₽2,280 | Featured item losing momentum (-50% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Бабл ти Лесные ягоды (чай) / Bubble Tea Wild Berries | Drink | Tea | ₽2,280 | ↓ 40.0% | -₽1,520 | Featured item losing momentum (-40% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Красный дракон лимонад / Red Dragon Lemonade | Drink | Lemonade | ₽1,520 | ↓ 38.5% | -₽950 | Featured item losing momentum (-38% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Куроми Коктейль / Kuromi | Drink | Milk | ₽1,500 | ↓ 72.7% | -₽4,000 | Featured item losing momentum (-73% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Крем Брюле Коктейль / Crème Brûlée | Drink | Milk | ₽1,350 | ↓ 56.6% | -₽1,763 | Featured item losing momentum (-57% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Восходящее солнце лимонад / Rising Sun Lemonade | Drink | Lemonade | ₽1,200 | ↓ 66.7% | -₽2,400 | Featured item losing momentum (-67% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Мармеладный мишка лимонад / Gummy Bear Lemonade | Drink | Lemonade | ₽800 | ↓ 80.0% | -₽3,200 | Featured item losing momentum (-80% WoW); review recipe/marketing. |
+| ⚠️ Review / Demote | Айс Латте Малина / Ice Latte Raspberry | Drink | Coffee | ₽380 | → 0.0% | ₽0 | Featured item losing momentum (0% WoW); review recipe/marketing. |
+| ✂️ Cut / Replace | Моти Лесные ягоды / Mochi Wild Berries | Dessert | Mochi | ₽1,960 | ↓ 49.6% | -₽1,930 | Low velocity (<15.3% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Корн-дог сосиска / Corn Dog Sausage | Food | Corn dog | ₽1,900 | ↓ 67.7% | -₽3,990 | Low velocity (<14.3% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Бамбл / Bumble | Drink | Coffee | ₽1,600 | ↓ 20.0% | -₽400 | Low velocity (<1.5% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Мятное яблоко чай / Mint apple tea | Drink | Bubble tea | ₽1,400 | ↓ 60.0% | -₽2,100 | Low velocity (<1.3% cat share) with persistent drop. |
+| ✂️ Cut / Replace | (Синий шторм) Шторм на пляже Коктейль | Drink | Other Drinks | ₽1,350 | ↓ 62.5% | -₽2,250 | Low velocity (<1.3% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Манго Танго лимонад (ВСЕГДА СО ЛЬДОМ В БЛЕНДЕРЕ) | Drink | Other Drinks | ₽1,350 | ↓ 76.9% | -₽4,500 | Low velocity (<1.3% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Бабл-ти Сочная маракуйя (чай) / Bubble Tea Juicy Passion Fruit | Drink | Tea | ₽1,200 | ↓ 57.1% | -₽1,600 | Low velocity (<1.1% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Моти Сливочный | Drink | Other Drinks | ₽1,120 | ↓ 62.5% | -₽1,870 | Low velocity (<1.1% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Айс-ти Малина (чай) / Raspberry Ice Tea | Drink | Bubble tea | ₽1,050 | ↓ 63.9% | -₽1,855 | Low velocity (<1.0% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Мокка фраппучино (ВСЕГДА СО ЛЬДОМ В БЛЕНДЕРЕ) | Drink | Other Drinks | ₽800 | ↓ 86.2% | -₽5,000 | Low velocity (<0.8% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Райский Лимонад | Drink | Other Drinks | ₽800 | ↓ 78.9% | -₽3,000 | Low velocity (<0.8% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Айс Латте Вишня в шоколаде | Drink | Other Drinks | ₽760 | ↓ 20.0% | -₽190 | Low velocity (<0.7% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Печенье с предсказаниями / Fortune Cookie | Dessert | Cookie | ₽750 | ↓ 34.8% | -₽400 | Low velocity (<5.9% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Американо / Americano | Drink | Coffee | ₽750 | ↓ 58.3% | -₽1,050 | Low velocity (<0.7% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Латте / Latte | Drink | Coffee | ₽750 | ↓ 73.9% | -₽2,125 | Low velocity (<0.7% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Моти Манго / Mochi Mango | Dessert | Mochi | ₽560 | ↓ 77.2% | -₽1,900 | Low velocity (<4.4% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Смородина мята чай / Currant mint tea | Drink | Bubble tea | ₽400 | ↓ 89.5% | -₽3,400 | Low velocity (<0.4% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Остров манго чай / Island Mango Tea | Drink | Bubble tea | ₽400 | ↓ 50.0% | -₽400 | Low velocity (<0.4% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Принцесса Персиков Коктейль / Peach Princess Cocktail | Drink | Cocktail | ₽380 | ↓ 88.9% | -₽3,040 | Low velocity (<0.4% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Айс Латте Шоколадное печенье / Ice Latte Chocolate Cookie | Drink | Coffee | ₽380 | ↓ 66.7% | -₽760 | Low velocity (<0.4% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Айс Латте Мята | Drink | Other Drinks | ₽380 | ↓ 75.0% | -₽1,140 | Low velocity (<0.4% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Раф | Drink | Other Drinks | ₽350 | ↓ 50.0% | -₽350 | Low velocity (<0.3% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Флэт Уайт / Flat White | Drink | Coffee | ₽250 | ↓ 50.0% | -₽250 | Low velocity (<0.2% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Блинчики с мясом (2шт) / Pancakes Meat (×2) | Food | Pancakes | ₽250 | ↓ 33.3% | -₽125 | Low velocity (<1.9% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Порция тапиоки / Tapioca Portion | Drink | Topping | ₽200 | ↓ 63.6% | -₽350 | Low velocity (<0.2% cat share) with persistent drop. |
+| ✂️ Cut / Replace | Безлатнозное коровье молоко (Пармалат) / Lactose-free Milk | Drink | Add-in | ₽150 | ↓ 40.0% | -₽100 | Low velocity (<0.1% cat share) with persistent drop. |
+
+---
+
+
+## 4. Operational Anomaly & Loss Prevention
+
+
+### Low Daily Sales
+
+| date | store | on_duty_staff | revenue | rolling_avg | vs_avg |
+| --- | --- | --- | --- | --- | --- |
+| 2026-11-26 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | ₽2,280 | ₽6,575 | 34.7% |
+| 2026-11-23 | ГРИН ПАРК | Славгородская Татьяна (День), Рогова Софья (Ночь) | ₽2,020 | ₽11,716 | 17.2% |
+| 2026-11-24 | ГРИН ПАРК | Карбовская Полина (День), Чегридова Анастасия (Ночь), Карбовская Полина (Ночь) | ₽2,270 | ₽11,716 | 19.4% |
+| 2026-11-26 | ГРИН ПАРК | Черлат Анна (День), Чегридова Анастасия (Ночь), Благова Виктория (Ночь) | ₽2,505 | ₽11,716 | 21.4% |
+| 2026-11-25 | НОВО КП | Солоха Диана (День), Карбовская Полина (Ночь), Солоха Диана (Ночь) | ₽8,223 | ₽16,697 | 49.2% |
+
+### Cash Discrepancy & Theft Signals
+
+_Identifies days where the cash-to-total sales ratio dropped significantly below the store's baseline, linked to the barista/cashier on duty._
+
+_No unusual cash ratio drops detected._
+
+
+### Long Sales Gaps (Employee Absence)
+
+| date | store | on_duty_staff | gap_start | gap_end | gap_min |
+| --- | --- | --- | --- | --- | --- |
+| 2026-11-23 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь), Степанова Юлианна (День) | 09:30 | 12:20 | 170 |
+| 2026-11-23 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь), Степанова Юлианна (День) | 13:10 | 15:15 | 125 |
+| 2026-11-23 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь), Степанова Юлианна (День) | 17:20 | 18:26 | 66 |
+| 2026-11-23 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь), Степанова Юлианна (День) | 18:36 | 20:36 | 120 |
+| 2026-11-24 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 09:26 | 11:42 | 135 |
+| 2026-11-24 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 12:40 | 16:08 | 208 |
+| 2026-11-24 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 17:25 | 18:33 | 68 |
+| 2026-11-25 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 11:47 | 13:21 | 94 |
+| 2026-11-25 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 14:42 | 15:43 | 61 |
+| 2026-11-25 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 15:43 | 18:29 | 165 |
+| 2026-11-25 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 18:46 | 20:42 | 115 |
+| 2026-11-26 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 11:43 | 16:20 | 277 |
+| 2026-11-26 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 17:25 | 20:04 | 158 |
+| 2026-11-27 | БОН ПАССАЖ | Петрученя Анастасия (День), Петрученя Анастасия (Ночь), Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 11:27 | 13:21 | 113 |
+| 2026-11-27 | БОН ПАССАЖ | Петрученя Анастасия (День), Петрученя Анастасия (Ночь), Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 13:27 | 16:21 | 173 |
+| 2026-11-23 | ГАЛЕРЕЯ | Смагина Алина (День), Облицова Анастасия (Ночь) | 12:34 | 15:21 | 166 |
+| 2026-11-23 | ГАЛЕРЕЯ | Смагина Алина (День), Облицова Анастасия (Ночь) | 15:21 | 16:49 | 88 |
+| 2026-11-23 | ГАЛЕРЕЯ | Смагина Алина (День), Облицова Анастасия (Ночь) | 18:03 | 19:53 | 110 |
+| 2026-11-24 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 11:56 | 14:07 | 131 |
+| 2026-11-24 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 19:16 | 20:42 | 85 |
+| 2026-11-25 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 12:58 | 14:10 | 72 |
+| 2026-11-25 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 14:46 | 16:13 | 86 |
+| 2026-11-25 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 16:13 | 17:18 | 64 |
+| 2026-11-25 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 18:45 | 19:51 | 65 |
+| 2026-11-26 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 11:51 | 13:59 | 127 |
+| 2026-11-26 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 14:46 | 15:55 | 68 |
+| 2026-11-26 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 18:03 | 19:13 | 70 |
+| 2026-11-26 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 19:54 | 21:38 | 103 |
+| 2026-11-27 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 14:30 | 16:00 | 89 |
+| 2026-11-27 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 19:20 | 20:36 | 76 |
+| 2026-11-23 | ГРИН ПАРК | Славгородская Татьяна (День), Рогова Софья (Ночь) | 09:07 | 10:31 | 84 |
+| 2026-11-23 | ГРИН ПАРК | Славгородская Татьяна (День), Рогова Софья (Ночь) | 10:31 | 12:02 | 90 |
+| 2026-11-23 | ГРИН ПАРК | Славгородская Татьяна (День), Рогова Софья (Ночь) | 12:02 | 14:16 | 134 |
+| 2026-11-23 | ГРИН ПАРК | Славгородская Татьяна (День), Рогова Софья (Ночь) | 15:13 | 21:36 | 383 |
+| 2026-11-24 | ГРИН ПАРК | Карбовская Полина (День), Чегридова Анастасия (Ночь), Карбовская Полина (Ночь) | 12:05 | 15:32 | 207 |
+| 2026-11-24 | ГРИН ПАРК | Карбовская Полина (День), Чегридова Анастасия (Ночь), Карбовская Полина (Ночь) | 15:51 | 18:02 | 131 |
+| 2026-11-24 | ГРИН ПАРК | Карбовская Полина (День), Чегридова Анастасия (Ночь), Карбовская Полина (Ночь) | 18:42 | 20:45 | 123 |
+| 2026-11-25 | ГРИН ПАРК | Мащенко Анастасия (День), Пономарева Виталина (Ночь), Славгородская Татьяна (День), Рогова Софья (Ночь) | 17:05 | 18:47 | 102 |
+| 2026-11-26 | ГРИН ПАРК | Черлат Анна (День), Чегридова Анастасия (Ночь), Благова Виктория (Ночь) | 11:52 | 15:24 | 211 |
+| 2026-11-26 | ГРИН ПАРК | Черлат Анна (День), Чегридова Анастасия (Ночь), Благова Виктория (Ночь) | 15:28 | 16:40 | 72 |
+| 2026-11-26 | ГРИН ПАРК | Черлат Анна (День), Чегридова Анастасия (Ночь), Благова Виктория (Ночь) | 16:47 | 19:48 | 181 |
+| 2026-11-27 | ГРИН ПАРК | Карбовская Полина (День), Карбовская Полина (Ночь) | 13:28 | 15:22 | 113 |
+| 2026-11-27 | ГРИН ПАРК | Карбовская Полина (День), Карбовская Полина (Ночь) | 16:22 | 17:29 | 67 |
+| 2026-11-27 | ГРИН ПАРК | Карбовская Полина (День), Карбовская Полина (Ночь) | 18:54 | 20:28 | 94 |
+| 2026-11-23 | НОВО КП | Белова Мария (День), Белова Мария (Ночь) | 10:09 | 11:44 | 94 |
+| 2026-11-23 | НОВО КП | Белова Мария (День), Белова Мария (Ночь) | 12:08 | 13:16 | 67 |
+| 2026-11-23 | НОВО КП | Белова Мария (День), Белова Мария (Ночь) | 13:51 | 15:20 | 88 |
+| 2026-11-23 | НОВО КП | Белова Мария (День), Белова Мария (Ночь) | 17:18 | 18:19 | 60 |
+| 2026-11-23 | НОВО КП | Белова Мария (День), Белова Мария (Ночь) | 18:42 | 19:44 | 62 |
+| 2026-11-24 | НОВО КП | Славгородская Татьяна (День), Казанцева Анастасия (Ночь) | 16:17 | 17:52 | 94 |
+| 2026-11-25 | НОВО КП | Солоха Диана (День), Карбовская Полина (Ночь), Солоха Диана (Ночь) | 09:56 | 11:24 | 88 |
+| 2026-11-25 | НОВО КП | Солоха Диана (День), Карбовская Полина (Ночь), Солоха Диана (Ночь) | 11:24 | 13:19 | 114 |
+| 2026-11-25 | НОВО КП | Солоха Диана (День), Карбовская Полина (Ночь), Солоха Диана (Ночь) | 15:55 | 17:23 | 88 |
+| 2026-11-25 | НОВО КП | Солоха Диана (День), Карбовская Полина (Ночь), Солоха Диана (Ночь) | 17:33 | 19:00 | 86 |
+| 2026-11-26 | НОВО КП | Карбовская Полина (День), Карбовская Полина (Ночь), Славгородская Татьяна (День), Солоха Диана (Ночь) | 08:39 | 11:19 | 160 |
+| 2026-11-26 | НОВО КП | Карбовская Полина (День), Карбовская Полина (Ночь), Славгородская Татьяна (День), Солоха Диана (Ночь) | 12:07 | 13:55 | 108 |
+| 2026-11-26 | НОВО КП | Карбовская Полина (День), Карбовская Полина (Ночь), Славгородская Татьяна (День), Солоха Диана (Ночь) | 16:50 | 19:02 | 132 |
+| 2026-11-26 | НОВО КП | Карбовская Полина (День), Карбовская Полина (Ночь), Славгородская Татьяна (День), Солоха Диана (Ночь) | 20:16 | 21:32 | 76 |
+| 2026-11-27 | НОВО КП | Мащенко Анастасия (День), Мащенко Анастасия (Ночь), Славгородская Татьяна (День), Солоха Диана (Ночь) | 16:34 | 18:40 | 126 |
+| 2026-11-27 | НОВО КП | Мащенко Анастасия (День), Мащенко Анастасия (Ночь), Славгородская Татьяна (День), Солоха Диана (Ночь) | 20:00 | 21:14 | 74 |
+
+### Tapioca Preparation Gaps
+
+| date | store | on_duty_staff | gap_start | gap_end | gap_min | rev_in_gap |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-26 | БОН ПАССАЖ | Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 16:20 | 20:51 | 271 | ₽1,580 |
+| 2026-11-27 | БОН ПАССАЖ | Петрученя Анастасия (День), Петрученя Анастасия (Ночь), Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 11:27 | 16:37 | 309 | ₽2,480 |
+| 2026-11-27 | БОН ПАССАЖ | Петрученя Анастасия (День), Петрученя Анастасия (Ночь), Ковалицкая Яна (День), Ковалицкая Яна (Ночь) | 17:13 | 20:22 | 188 | ₽2,450 |
+| 2026-11-26 | ГАЛЕРЕЯ | Смагина Алина (День), Байзулаева Маргарита (Ночь) | 11:17 | 14:46 | 209 | ₽2,040 |
+| 2026-11-26 | ГРИН ПАРК | Черлат Анна (День), Чегридова Анастасия (Ночь), Благова Виктория (Ночь) | 16:42 | 21:50 | 308 | ₽1,430 |
+| 2026-11-27 | ГРИН ПАРК | Карбовская Полина (День), Карбовская Полина (Ночь) | 20:28 | 21:44 | 76 | ₽1,600 |
+| 2026-11-23 | НОВО КП | Белова Мария (День), Белова Мария (Ночь) | 10:09 | 13:16 | 186 | ₽3,080 |
+| 2026-11-24 | НОВО КП | Славгородская Татьяна (День), Казанцева Анастасия (Ночь) | 18:06 | 20:29 | 143 | ₽1,030 |
+| 2026-11-26 | НОВО КП | Карбовская Полина (День), Карбовская Полина (Ночь), Славгородская Татьяна (День), Солоха Диана (Ночь) | 11:19 | 15:07 | 228 | ₽1,660 |
+| 2026-11-27 | НОВО КП | Мащенко Анастасия (День), Мащенко Анастасия (Ночь), Славгородская Татьяна (День), Солоха Диана (Ночь) | 15:27 | 18:44 | 196 | ₽1,740 |`;
+  document.getElementById("report-content").innerHTML = marked.parse(md);
+</script>
+</body>
+</html>
