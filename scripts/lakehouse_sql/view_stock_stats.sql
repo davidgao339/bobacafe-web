@@ -79,7 +79,8 @@ w14 AS (
   SELECT to_date, date_add(to_date, -14) AS from_date FROM (
     SELECT CAST(COALESCE(MAX(CAST(date AS DATE)), current_date()) AS DATE) AS to_date
     FROM workspace.default.transactions
-    WHERE NOT COALESCE(is_return, FALSE) AND qty > 0
+    WHERE (COALESCE(is_return, FALSE) AND qty != 0)
+       OR (NOT COALESCE(is_return, FALSE) AND qty > 0)
   )
 ),
 -- Sales consumption per pair and day (validated product_id bridge)
@@ -167,8 +168,8 @@ SELECT
   win.open_date AS prev_audit_date, win.open_count AS prev_audit_count,
   inv.current_on_hand, inv.current_on_hand_as_of_date, inv.pos_consumption_since_audit,
   s14.consumed_sales_14d, t.consumed_tx_14d,
-  ROUND(COALESCE(s14.consumed_sales_14d, 0) + COALESCE(t.consumed_tx_14d, 0), 1) AS consumed_14d,
-  ROUND((COALESCE(s14.consumed_sales_14d, 0) + COALESCE(t.consumed_tx_14d, 0)) / 14, 1) AS daily_avg,
+  GREATEST(0.0, ROUND(COALESCE(s14.consumed_sales_14d, 0) + COALESCE(t.consumed_tx_14d, 0), 1)) AS consumed_14d,
+  GREATEST(0.0, ROUND((COALESCE(s14.consumed_sales_14d, 0) + COALESCE(t.consumed_tx_14d, 0)) / 14, 1)) AS daily_avg,
   transform(d14.arr, x -> x.v) AS consumed_daily_14d,
   ROUND(COALESCE(sw.sales_consumption_window, 0), 1) AS sales_consumption_window,
   t.direct_consumption_window, t.adj_delta_window, t.transfer_net_window,
@@ -181,7 +182,7 @@ SELECT
                   + COALESCE(t.transfer_net_window, 0)
                   - COALESCE(sw.sales_consumption_window, 0)
                   - COALESCE(t.direct_consumption_window, 0), 1) END AS unexplained_variance,
-  CASE WHEN win.open_count IS NULL OR COALESCE(sw.sales_consumption_window, 0) = 0 THEN 0.0
+  CASE WHEN win.open_count IS NULL OR COALESCE(sw.sales_consumption_window, 0) <= 0 THEN 0.0
        ELSE ROUND((win.open_count - win.close_count + COALESCE(pi.po_in_window, 0)
                   + COALESCE(t.transfer_net_window, 0)
                   - COALESCE(sw.sales_consumption_window, 0)
@@ -189,7 +190,7 @@ SELECT
                   / sw.sales_consumption_window * 100, 1) END AS variance_pct,
   CASE WHEN (COALESCE(s14.consumed_sales_14d, 0) + COALESCE(t.consumed_tx_14d, 0)) / 14 > 0
        THEN ROUND(inv.current_on_hand / ((COALESCE(s14.consumed_sales_14d, 0) + COALESCE(t.consumed_tx_14d, 0)) / 14), 1) END AS days_left,
-  ROUND((COALESCE(s14.consumed_sales_14d, 0) + COALESCE(t.consumed_tx_14d, 0)) * 1.05 - inv.current_on_hand, 1) AS order_qty_raw
+  ROUND(GREATEST(0.0, COALESCE(s14.consumed_sales_14d, 0) + COALESCE(t.consumed_tx_14d, 0)) * 1.05 - inv.current_on_hand, 1) AS order_qty_raw
 FROM inv
 LEFT JOIN win ON win.store_id = inv.store_id AND win.ingredient_id = inv.ingredient_id
 LEFT JOIN sales14 s14 ON s14.store_id = inv.store_id AND s14.ingredient_id = inv.ingredient_id

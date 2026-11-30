@@ -5,7 +5,7 @@ import { LH_PUSH, runDatabricksSql, esc, fetchLh, fetchCurrentInventory } from '
 import { useCalcs } from '../hooks/useInventoryCalcs'
 import SyncErrorToast from '@inventory/components/SyncErrorToast'
 
-const SALES_CACHE_KEY       = 'bobacafe_sales_cache'
+const SALES_CACHE_KEY       = 'bobacafe_sales_cache_v2'
 const SETTINGS_KEY          = 'bobacafe_settings'
 const SUPPRESSED_STORES_KEY = 'bobacafe_suppressed_stores'
 const COOK_UNIT_PAY_KEY     = 'bobacafe_cook_unit_pay'
@@ -1315,7 +1315,7 @@ export function ConfigProvider({ children }) {
       })
     }
 
-    const keyOf = r => `${r.date}|${r.store}|${r.product}|${r.transaction_type}|${r.is_topping}`
+    const keyOf = r => `${r.date}|${r.datetime ?? ''}|${r.store}|${r.product}|${r.transaction_type}|${r.is_topping}`
     const map = new Map(currentRows.map(r => [keyOf(r), r]))
     newRows.forEach(r => map.set(keyOf(r), r))
     const merged = [...map.values()].sort((a, b) => (b.date > a.date ? 1 : -1))

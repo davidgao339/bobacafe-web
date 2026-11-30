@@ -14,10 +14,10 @@ export async function fetchDatabricksSales(token, warehouseId, fromDate, toDate)
            product,
            transaction_type,
            is_topping,
-           CAST(SUM(qty) AS DOUBLE) AS qty
+           CAST(SUM(CASE WHEN COALESCE(is_return, FALSE) THEN -ABS(qty) ELSE qty END) AS DOUBLE) AS qty
     FROM ${SALES_TABLE}
     WHERE date >= '${fromDate}' AND date <= '${toDate}'
-      AND is_return = false
+      AND ((COALESCE(is_return, FALSE) AND qty != 0) OR (NOT COALESCE(is_return, FALSE) AND qty > 0))
     GROUP BY date, datetime, store_name, product, transaction_type, is_topping
     ORDER BY date DESC, datetime DESC
   `

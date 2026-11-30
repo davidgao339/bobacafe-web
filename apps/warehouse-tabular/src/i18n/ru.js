@@ -38,6 +38,7 @@ const ru = {
   'ledger.selectStorePrompt':'Выберите конкретный магазин для просмотра журнала',
   'ledger.selectStoreHint':  'Остаток на конец дня рассчитывается по инвентаризации одного магазина',
   'ledger.kindSale':         'Продажа',
+  'ledger.kindReturn':       'Возврат',
   'ledger.kindWaste':        'Списание',
   'ledger.kindAdj':          'Коррект.',
   'ledger.colTransferOut':   'Перемещение (из)',

@@ -1033,13 +1033,20 @@ def main():
     LEFT JOIN last_po lp ON i.ingredient_id = lp.ingredient_id
     """)
 
-    # Two-echelon costing engine (Level 0/1 cost DAG + Level 2 POS COGS).
-    # SQL lives in scripts/lakehouse_sql/ — the single source of truth shared
-    # with scripts/two_echelon_phase5_costing.py, so the nightly sync always
-    # deploys the current engine instead of a stale inline copy.
-    cost_sql_dir = Path(__file__).resolve().parent / "lakehouse_sql"
-    for sql_name in ("view_item_unit_cost.sql", "view_product_recipe_cogs.sql"):
-        run_databricks_sql((cost_sql_dir / sql_name).read_text(encoding="utf-8"))
+    # Lakehouse SQL views (POS depletion DAG + ledger + stock stats + costing DAG).
+    # Deployed in dependency order from scripts/lakehouse_sql/ (single source of truth).
+    lakehouse_sql_dir = Path(__file__).resolve().parent / "lakehouse_sql"
+    for sql_name in (
+        "view_pos_sales_resolved.sql",
+        "view_current_inventory.sql",
+        "view_inventory_events_last_audit.sql",
+        "view_ledger_daily.sql",
+        "view_stock_stats.sql",
+        "view_pos_sales_unmapped_dq.sql",
+        "view_item_unit_cost.sql",
+        "view_product_recipe_cogs.sql",
+    ):
+        run_databricks_sql((lakehouse_sql_dir / sql_name).read_text(encoding="utf-8").strip().rstrip(";"))
         print(f"  deployed {sql_name}")
 
     # ─── FINAL AUDIT & RECONCILIATION SUMMARY ────────────────────────────────

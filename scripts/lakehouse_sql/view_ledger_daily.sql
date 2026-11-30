@@ -8,7 +8,7 @@
 -- ingredient's rows instead of a whole store's event stream.
 --
 -- Semantics mirror Ledger.jsx exactly:
---   day_usage        = POS sales + production usage (negative production tx)
+--   day_usage        = net POS sales (sales minus returns) + production usage (negative production tx)
 --   day_received     = PO receipts + transfer-in + adjustments (any sign)
 --                      + production yield (positive production tx)
 --   day_transfer_in  = transfer-in legs (also counted in day_received)
@@ -17,7 +17,7 @@
 --                      (the anchor audit contributes 0)
 --   ending_balance   = anchor_count + cumulative deltas through end of day
 --   details_json     = event lines for the expandable day row, time-ordered:
---     {kind: sale|po|transfer-in|transfer-out|adjustment|
+--     {kind: sale|return|po|transfer-in|transfer-out|adjustment|
 --            production-yield|production-usage|audit,
 --      time, product, sold_qty, consumed, qty, po_id, audit_count, adj, is_anchor}
 --
@@ -74,7 +74,7 @@ pass1 AS (
 ),
 day_agg AS (
   SELECT store_id, ingredient_id, d,
-         ROUND(SUM(CASE WHEN source = 'pos_sale'
+         ROUND(SUM(CASE WHEN source IN ('pos_sale', 'pos_return')
                           OR (source = 'inventory_tx' AND transaction_type = 'production'
                               AND COALESCE(qty_change, 0) < 0)
                         THEN -qty_change ELSE 0 END), 1) AS day_usage,
@@ -107,6 +107,7 @@ details AS (
            'time', CAST(event_ts AS STRING),
            'kind', CASE source
                      WHEN 'pos_sale' THEN 'sale'
+                     WHEN 'pos_return' THEN 'return'
                      WHEN 'po_receipt' THEN 'po'
                      WHEN 'transfer_in' THEN 'transfer-in'
                      WHEN 'transfer_out' THEN 'transfer-out'
@@ -116,9 +117,10 @@ details AS (
                                                    ELSE 'adjustment' END
                      ELSE 'audit' END,
            'product', product,
-           'sold_qty', qty_units,
+           'sold_qty', CASE WHEN source = 'pos_return' THEN ABS(qty_units) ELSE qty_units END,
            'consumed', CASE WHEN source = 'pos_sale' THEN ROUND(-qty_change, 1) END,
-           'qty', CASE WHEN source NOT IN ('pos_sale', 'audit') THEN qty_change END,
+           'qty', CASE WHEN source = 'pos_return' THEN ROUND(qty_change, 1)
+                       WHEN source NOT IN ('pos_sale', 'audit') THEN qty_change END,
            'po_id', po_id,
            'audit_count', audit_count,
            'adj', CASE WHEN source = 'audit' THEN ROUND(audit_count - running_before, 1) END,

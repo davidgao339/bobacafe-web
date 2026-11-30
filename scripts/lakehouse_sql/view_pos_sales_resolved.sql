@@ -1,6 +1,6 @@
 -- view_pos_sales_resolved — the POS sale bridge as a standalone lakehouse primitive.
--- One row per bronze sale line × affected ingredient: WHICH ingredient each sold
--- unit depletes and HOW MUCH (consumed_qty, positive = depletion).
+-- One row per bronze sale/return line × affected ingredient: WHICH ingredient each
+-- sold unit depletes and HOW MUCH (consumed_qty, positive = depletion, negative = return credit).
 --
 -- Consumers: view_stock_stats (7d consumption + variance window), and any
 -- future consumer that previously looped bronze sales × retail recipes in JS.
@@ -34,15 +34,18 @@ CREATE OR REPLACE VIEW inventory_tabular.view_pos_sales_resolved (
   order_number)
 WITH SCHEMA COMPENSATION
 AS WITH sales_stream AS (
-  SELECT t.datetime AS event_ts, CAST(t.date AS DATE) AS date, t.product, t.qty, t.order_number,
+  SELECT t.datetime AS event_ts, CAST(t.date AS DATE) AS date, t.product,
+         CASE WHEN COALESCE(t.is_return, FALSE) THEN -ABS(t.qty) ELSE t.qty END AS qty,
+         t.order_number,
          CASE t.store_name
            WHEN 'НОВО КП' THEN 1 WHEN 'ГРИН ПАРК' THEN 2 WHEN 'БОН ПАССАЖ' THEN 3
            WHEN 'ЧЕРНОМОРСКИЙ' THEN 4 WHEN 'СОВЕТОВ' THEN 5 WHEN 'ГАЛЕРЕЯ' THEN 6
            WHEN 'ОЗМОЛЛ' THEN 10 WHEN 'КИОСК' THEN 13 WHEN 'АНАПА' THEN 11 WHEN 'ГЕЛЕНДЖИК' THEN 12
          END AS store_id
   FROM workspace.default.transactions t
-  -- Business rule: a returned drink still consumed its syrup. Count gross sales only.
-  WHERE NOT COALESCE(t.is_return, FALSE) AND t.qty > 0
+  -- Business rule: POS returns credit inventory back (net consumption, sign-safe).
+  WHERE (COALESCE(t.is_return, FALSE) AND t.qty != 0)
+     OR (NOT COALESCE(t.is_return, FALSE) AND t.qty > 0)
 ),
 -- norm: case-, ё-, hyphen- and whitespace-insensitive spelling key
 dim_picked AS (

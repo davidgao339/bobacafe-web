@@ -141,7 +141,7 @@ export default function DailyLedger({ initialIngredientId }) {
       const displayRows = allRows
         .filter(r =>
           r.date >= from && r.date <= to &&
-          (r.usage > 0 || r.received !== 0 || r.transferOut > 0 || r.transferIn > 0 || r.auditAdj !== null || r.baselineAudit || r.date === today)
+          (r.usage !== 0 || r.details.length > 0 || r.received !== 0 || r.transferOut > 0 || r.transferIn > 0 || r.auditAdj !== null || r.baselineAudit || r.date === today)
         )
         .reverse()
 
@@ -180,7 +180,11 @@ export default function DailyLedger({ initialIngredientId }) {
         const consumed = s.quantity * (recipes[s.product]?.[selectedId] ?? 0)
         if (!consumed) return
         ensure(s.date)
-        byDate[s.date].details.push({ kind: 'sale', product: s.product, soldQty: s.quantity, consumed: r1(consumed), time })
+        if (consumed < 0) {
+          byDate[s.date].details.push({ kind: 'return', product: s.product, soldQty: Math.abs(s.quantity), qty: r1(Math.abs(consumed)), time })
+        } else {
+          byDate[s.date].details.push({ kind: 'sale', product: s.product, soldQty: s.quantity, consumed: r1(consumed), time })
+        }
       })
 
     posWaste
@@ -303,6 +307,9 @@ export default function DailyLedger({ initialIngredientId }) {
         } else if (ev.kind === 'sale' || ev.kind === 'waste' || ev.kind === 'production-usage') {
           running = r1(running - (ev.consumed ?? ev.qty))
           dayUsage = r1(dayUsage + (ev.consumed ?? ev.qty))
+        } else if (ev.kind === 'return') {
+          running = r1(running + ev.qty)
+          dayUsage = r1(dayUsage - ev.qty)
         } else if (ev.kind === 'adjustment' || ev.kind === 'production-yield') {
           running = r1(running + ev.qty)
           dayReceived = r1(dayReceived + ev.qty)
@@ -326,7 +333,7 @@ export default function DailyLedger({ initialIngredientId }) {
     const displayRows = allRows
       .filter(r =>
         r.date >= from && r.date <= to &&
-        (r.usage > 0 || r.received !== 0 || r.transferOut > 0 || r.auditAdj !== null || r.date === today)
+        (r.usage !== 0 || r.details.length > 0 || r.received !== 0 || r.transferOut > 0 || r.auditAdj !== null || r.date === today)
       )
       .reverse()
 
@@ -500,9 +507,11 @@ export default function DailyLedger({ initialIngredientId }) {
                                 )}
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-right tabular-nums text-red-600">
+                            <td className="px-4 py-3 text-right tabular-nums">
                               {row.usage > 0
-                                ? <span>−{row.usage} <span className="text-gray-400 text-xs">{selectedIng?.unit}</span></span>
+                                ? <span className="text-red-600">−{row.usage} <span className="text-gray-400 text-xs">{selectedIng?.unit}</span></span>
+                                : row.usage < 0
+                                ? <span className="text-green-600">+{Math.abs(row.usage)} <span className="text-gray-400 text-xs">{selectedIng?.unit}</span></span>
                                 : <span className="text-gray-300">—</span>}
                             </td>
                             <td className="px-4 py-3 text-right tabular-nums text-orange-600">
@@ -540,6 +549,7 @@ export default function DailyLedger({ initialIngredientId }) {
                                     <div key={j} className="flex items-center gap-3 text-xs">
                                       <span className={`px-1.5 py-0.5 rounded font-medium flex-shrink-0 ${
                                         d.kind === 'sale'         ? 'bg-blue-100 text-blue-700' :
+                                        d.kind === 'return'       ? 'bg-emerald-100 text-emerald-700' :
                                         d.kind === 'waste'        ? 'bg-amber-100 text-amber-700' :
                                         d.kind === 'po'           ? 'bg-green-100 text-green-700' :
                                         d.kind === 'adjustment'   ? 'bg-purple-100 text-purple-700' :
@@ -551,6 +561,7 @@ export default function DailyLedger({ initialIngredientId }) {
                                                                     'bg-gray-100 text-gray-600'
                                       }`}>
                                         {d.kind === 'sale'         ? t('ledger.kindSale') :
+                                         d.kind === 'return'       ? t('ledger.kindReturn') :
                                          d.kind === 'waste'        ? t('ledger.kindWaste') :
                                          d.kind === 'po'           ? `PO-${d.poId}` :
                                          d.kind === 'production-yield' ? `YIELD (${d.prodId})` :
@@ -579,7 +590,7 @@ export default function DailyLedger({ initialIngredientId }) {
                                             )}
                                           </span>
                                         : (() => {
-                                            const isPositive = d.kind === 'po' || d.kind === 'transfer-in' || d.kind === 'production-yield'
+                                            const isPositive = d.kind === 'po' || d.kind === 'transfer-in' || d.kind === 'production-yield' || d.kind === 'return'
                                               || (d.kind === 'adjustment' && d.qty >= 0)
                                             return (
                                               <span className={`font-semibold flex-shrink-0 ${
@@ -591,7 +602,7 @@ export default function DailyLedger({ initialIngredientId }) {
                                                                                                     'text-red-600'
                                               }`}>
                                                 {isPositive ? '+' : '−'}
-                                                {d.kind === 'adjustment' ? Math.abs(d.qty) : (d.consumed ?? d.qty)} {selectedIng?.unit}
+                                                {d.kind === 'adjustment' || d.kind === 'return' ? Math.abs(d.qty ?? d.consumed ?? 0) : (d.consumed ?? d.qty)} {selectedIng?.unit}
                                               </span>
                                             )
                                           })()}

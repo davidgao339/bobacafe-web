@@ -38,6 +38,7 @@ const en = {
   'ledger.selectStorePrompt':'Select a specific store to see the daily ledger',
   'ledger.selectStoreHint':  'Ending balance requires a single store (each store has its own audit)',
   'ledger.kindSale':         'Sale',
+  'ledger.kindReturn':       'Return',
   'ledger.kindWaste':        'Waste',
   'ledger.kindAdj':          'Adj',
   'ledger.colTransferOut':   'Transfer Out',

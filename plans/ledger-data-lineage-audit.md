@@ -131,7 +131,7 @@ Details:
 
 | Where | Filter | Effect |
 |---|---|---|
-| bronze→pos CTE | `NOT COALESCE(is_return, FALSE) AND qty > 0` | returns excluded, gross sales only |
+| bronze→pos CTE | `(COALESCE(is_return, FALSE) AND qty != 0) OR (NOT COALESCE(is_return, FALSE) AND qty > 0)` | returns included with `-ABS(qty)` (net consumption, credits back inventory) |
 | bronze→pos CTE | `CASE store_name … END AS store_id` + `WHERE store_id IS NOT NULL` | 10 known stores map to ids; unknown store names silently dropped |
 | bronze→pos CTE | `recipe_type='retail'` exact-name join | **products without a retail recipe row produce NO sale events** (see §7) |
 | all movement branches | `event_ts > anchor.event_ts` | nothing before the anchor enters the ledger |
@@ -232,7 +232,7 @@ id=172 stays 5.0 as of 2026‑11‑12 despite 5 units sold Nov 13–14).
 
 | Hop | Filter | File / location |
 |---|---|---|
-| bronze rows | `is_return = false`, `qty > 0` | view pos CTE + `api.js::fetchDatabricksSales` |
+| bronze rows | `is_return = TRUE` (`-ABS(qty)`), `is_return = FALSE` (`qty > 0`) | view pos CTE + `api.js::fetchDatabricksSales` |
 | bronze rows (app sales cache) | `store_name ∈ STORES` (fakeData list) | `ConfigContext.jsx::rowsToSales` |
 | ledger fetch | `store_code = selected` | `databricks.js::fetchLedgerEvents` |
 | ledger rows | `event_ts > anchor_ts`, `ingredient_id = selected` | view + `Ledger.jsx` |

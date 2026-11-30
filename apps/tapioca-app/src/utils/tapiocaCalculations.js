@@ -51,7 +51,7 @@ export function dailyBySlot(tapiocaSales) {
     const dayOfWeek = isNaN(dateObj.getTime()) ? 1 : dateObj.getDay()
     const dayType = (dayOfWeek === 0 || dayOfWeek === 6) ? 'Weekend' : 'Weekday'
     const qty = Number(sale.quantity ?? sale.qty ?? 0)
-    if (qty <= 0) return
+    if (qty === 0) return
 
     // Extract hour if present on transaction
     let hour = null
@@ -87,6 +87,8 @@ export function dailyBySlot(tapiocaSales) {
   })
 
   return Array.from(map.values())
+    .map(d => ({ ...d, quantity: Math.max(0, d.quantity) }))
+    .filter(d => d.quantity > 0)
 }
 
 /**

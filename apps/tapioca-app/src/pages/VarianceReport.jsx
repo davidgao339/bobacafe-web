@@ -106,7 +106,11 @@ function DetailCard({ store, ingredient, iwin, config, data, sales, posWaste }) 
       <Row label={t('variance.detailAvailable')} right={`${totalAvailable} ${unit}`} bold divider />
 
       {/* Expected consumption */}
-      <Row label={t('variance.detailSales')}  right={`−${salesUsage} ${unit}`}   rightColor={salesUsage > 0  ? 'text-gray-700' : 'text-gray-400'} />
+      <Row
+        label={t('variance.detailSales')}
+        right={salesUsage < 0 ? `+${Math.abs(salesUsage)} ${unit}` : `−${salesUsage} ${unit}`}
+        rightColor={salesUsage > 0 ? 'text-gray-700' : salesUsage < 0 ? 'text-green-600' : 'text-gray-400'}
+      />
       <Row label={t('variance.detailWaste')}  right={`−${wasteUsage} ${unit}`}   rightColor={wasteUsage > 0  ? 'text-gray-700' : 'text-gray-400'} />
       {directUsage > 0 && (
         <Row label={t('variance.detailDirect')} right={`−${directUsage} ${unit}`} rightColor="text-gray-700" />
@@ -172,7 +176,7 @@ function StoreSection({ store, issuesOnly, search }) {
         iwin,
       }
     })
-    .filter(r => r.actual !== null && (r.expected > 0 || r.actual > 0))
+    .filter(r => r.actual !== null && (r.expected !== 0 || r.actual !== 0))
     .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => a.pct - b.pct)   // most negative (worst loss) first
 

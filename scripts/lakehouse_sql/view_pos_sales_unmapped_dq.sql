@@ -22,12 +22,12 @@ AS WITH recent_sales AS (
     MAX(t.date) AS last_sold_date,
     MAX(t.store_name) AS sample_store,
     COUNT(*) AS tx_count_30d,
-    SUM(t.qty) AS total_qty_30d,
+    SUM(CASE WHEN COALESCE(t.is_return, FALSE) THEN -ABS(t.qty) ELSE t.qty END) AS total_qty_30d,
     lower(replace(replace(trim(regexp_replace(t.product, '\\s+', ' ')), '-', ' '), 'ё', 'е')) AS nkey
   FROM workspace.default.transactions t
   WHERE to_date(t.date) >= date_add(current_date(), -30)
-    AND NOT COALESCE(t.is_return, FALSE) 
-    AND t.qty > 0
+    AND ((COALESCE(t.is_return, FALSE) AND t.qty != 0)
+      OR (NOT COALESCE(t.is_return, FALSE) AND t.qty > 0))
   GROUP BY t.product, lower(replace(replace(trim(regexp_replace(t.product, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
 ),
 dim_picked AS (
@@ -44,48 +44,23 @@ dim_picked AS (
 resolved_products AS (
   SELECT DISTINCT pos_product FROM (
     SELECT s.product AS pos_product
-    FROM (
-      SELECT DISTINCT product
-      FROM workspace.default.transactions
-      WHERE to_date(date) >= date_add(current_date(), -30)
-        AND NOT COALESCE(is_return, FALSE) AND qty > 0
-    ) s
-    JOIN (
-      SELECT product_id,
-             lower(replace(replace(trim(regexp_replace(product_ru, '\\s+', ' ')), '-', ' '), 'ё', 'е')) AS nkey
-      FROM workspace.gold.dim_product
-      WHERE product_ru IS NOT NULL
-    ) dp ON dp.nkey = lower(replace(replace(trim(regexp_replace(s.product, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
+    FROM (SELECT DISTINCT pos_product AS product, nkey FROM recent_sales) s
+    JOIN dim_picked dp ON dp.nkey = s.nkey
     JOIN workspace.inventory_tabular.fact_recipe_ingredients r
       ON r.product_id = dp.product_id AND r.recipe_type = 'retail'
     UNION
     SELECT s.product AS pos_product
-    FROM (
-      SELECT DISTINCT product
-      FROM workspace.default.transactions
-      WHERE to_date(date) >= date_add(current_date(), -30)
-        AND NOT COALESCE(is_return, FALSE) AND qty > 0
-    ) s
-    JOIN (
-      SELECT product_id,
-             lower(replace(replace(trim(regexp_replace(product_ru, '\\s+', ' ')), '-', ' '), 'ё', 'е')) AS nkey
-      FROM workspace.gold.dim_product
-      WHERE product_ru IS NOT NULL
-    ) dp ON dp.nkey = lower(replace(replace(trim(regexp_replace(s.product, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
+    FROM (SELECT DISTINCT pos_product AS product, nkey FROM recent_sales) s
+    JOIN dim_picked dp ON dp.nkey = s.nkey
     JOIN workspace.inventory_tabular.dim_ingredients fl
       ON fl.product_id = dp.product_id AND fl.item_class = 'finished'
     UNION
     SELECT s.product AS pos_product
-    FROM (
-      SELECT DISTINCT product
-      FROM workspace.default.transactions
-      WHERE to_date(date) >= date_add(current_date(), -30)
-        AND NOT COALESCE(is_return, FALSE) AND qty > 0
-    ) s
+    FROM (SELECT DISTINCT pos_product AS product, nkey FROM recent_sales) s
     JOIN workspace.inventory_tabular.fact_recipe_ingredients r
       ON r.product_id IS NULL AND r.recipe_type = 'retail'
      AND lower(replace(replace(trim(regexp_replace(r.recipe_product_name, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
-         = lower(replace(replace(trim(regexp_replace(s.product, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
+         = s.nkey
   )
 )
 SELECT 

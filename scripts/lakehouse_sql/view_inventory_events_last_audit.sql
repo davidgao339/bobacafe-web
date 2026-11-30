@@ -87,28 +87,31 @@ dim_picked AS (
     WHERE product_ru IS NOT NULL
   ) t WHERE rn = 1
 ),
-product_map AS (
-  SELECT DISTINCT t.product, dp.product_id, dp.dim_name
-  FROM (SELECT DISTINCT product FROM workspace.default.transactions
-        WHERE NOT COALESCE(is_return, FALSE) AND qty > 0) t
-  JOIN dim_picked dp
-    ON dp.nkey = lower(replace(replace(trim(regexp_replace(t.product, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
-),
 sales_stream AS (
-  SELECT t.datetime AS pos_ts, t.product, t.qty, t.order_number, t.transaction_type,
+  SELECT t.datetime AS pos_ts, t.product,
+         CASE WHEN COALESCE(t.is_return, FALSE) THEN -ABS(t.qty) ELSE t.qty END AS qty,
+         COALESCE(t.is_return, FALSE) AS is_return,
+         t.order_number, t.transaction_type,
          CASE t.store_name
            WHEN 'НОВО КП' THEN 1 WHEN 'ГРИН ПАРК' THEN 2 WHEN 'БОН ПАССАЖ' THEN 3
            WHEN 'ЧЕРНОМОРСКИЙ' THEN 4 WHEN 'СОВЕТОВ' THEN 5 WHEN 'ГАЛЕРЕЯ' THEN 6
            WHEN 'ОЗМОЛЛ' THEN 10 WHEN 'КИОСК' THEN 13 WHEN 'АНАПА' THEN 11 WHEN 'ГЕЛЕНДЖИК' THEN 12
          END AS store_id
   FROM workspace.default.transactions t
-  WHERE NOT COALESCE(t.is_return, FALSE) AND t.qty > 0
+  WHERE (COALESCE(t.is_return, FALSE) AND t.qty != 0)
+     OR (NOT COALESCE(t.is_return, FALSE) AND t.qty > 0)
+),
+product_map AS (
+  SELECT DISTINCT t.product, dp.product_id, dp.dim_name
+  FROM (SELECT DISTINCT product FROM sales_stream) t
+  JOIN dim_picked dp
+    ON dp.nkey = lower(replace(replace(trim(regexp_replace(t.product, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
 ),
 pos AS (
   -- Path A: retail recipes joined by product_id
   SELECT s.store_id, r.ingredient_id, s.pos_ts AS event_ts,
          -(s.qty * r.amount_per_serving) AS qty_change,
-         pm.dim_name AS product, s.qty AS qty_units, s.order_number, s.transaction_type
+         pm.dim_name AS product, s.qty AS qty_units, s.is_return, s.order_number, s.transaction_type
   FROM sales_stream s
   JOIN product_map pm ON pm.product = s.product
   JOIN workspace.inventory_tabular.fact_recipe_ingredients r
@@ -118,7 +121,7 @@ pos AS (
   -- Path B: finished direct link 1:1
   SELECT s.store_id, fl.ingredient_id, s.pos_ts AS event_ts,
          -s.qty AS qty_change,
-         pm.dim_name AS product, s.qty AS qty_units, s.order_number, s.transaction_type
+         pm.dim_name AS product, s.qty AS qty_units, s.is_return, s.order_number, s.transaction_type
   FROM sales_stream s
   JOIN product_map pm ON pm.product = s.product
   JOIN finished_link fl ON fl.product_id = pm.product_id
@@ -129,7 +132,7 @@ pos AS (
   -- Path B_PKG: dynamic serving packaging attached to finished goods
   SELECT s.store_id, fl.packaging_ingredient_id AS ingredient_id, s.pos_ts AS event_ts,
          -s.qty AS qty_change,
-         pm.dim_name AS product, s.qty AS qty_units, s.order_number, s.transaction_type
+         pm.dim_name AS product, s.qty AS qty_units, s.is_return, s.order_number, s.transaction_type
   FROM sales_stream s
   JOIN product_map pm ON pm.product = s.product
   JOIN finished_link fl ON fl.product_id = pm.product_id
@@ -141,7 +144,7 @@ pos AS (
   -- Path C: NULL-pid retail recipes matched by normalized spelling
   SELECT s.store_id, r.ingredient_id, s.pos_ts AS event_ts,
          -(s.qty * r.amount_per_serving) AS qty_change,
-         s.product, s.qty AS qty_units, s.order_number, s.transaction_type
+         s.product, s.qty AS qty_units, s.is_return, s.order_number, s.transaction_type
   FROM sales_stream s
   JOIN workspace.inventory_tabular.fact_recipe_ingredients r
     ON r.product_id IS NULL AND r.recipe_type = 'retail'
@@ -152,7 +155,7 @@ pos AS (
   -- Path D: Fallback recipe match by normalized name
   SELECT s.store_id, r.ingredient_id, s.pos_ts AS event_ts,
          -(s.qty * r.amount_per_serving) AS qty_change,
-         pm.dim_name AS product, s.qty AS qty_units, s.order_number, s.transaction_type
+         pm.dim_name AS product, s.qty AS qty_units, s.is_return, s.order_number, s.transaction_type
   FROM sales_stream s
   JOIN product_map pm ON pm.product = s.product
   JOIN workspace.inventory_tabular.fact_recipe_ingredients r
@@ -200,7 +203,9 @@ events AS (
   FROM anchor_last l
   JOIN anchor_picked a ON a.store_id = l.store_id AND a.ingredient_id = l.ingredient_id AND a.audit_id != l.audit_id
   UNION ALL
-  SELECT p.store_id, p.ingredient_id, p.event_ts, 'pos_sale', p.qty_change,
+  SELECT p.store_id, p.ingredient_id, p.event_ts,
+         CASE WHEN p.is_return THEN 'pos_return' ELSE 'pos_sale' END,
+         p.qty_change,
          CAST(NULL AS DOUBLE), CAST(NULL AS STRING), CAST(NULL AS STRING), p.product, p.qty_units, CAST(p.order_number AS STRING), p.transaction_type
   FROM pos p
   JOIN anchor_picked a ON a.store_id = p.store_id AND a.ingredient_id = p.ingredient_id AND p.event_ts > a.event_ts

@@ -276,7 +276,7 @@ export function useCalcs() {
       // If we have lakehouse daily_avg for this pair, use it directly (validated product_id bridge)
       const statsRow = lhStats?.[store]?.[ingredientId]
       if (statsRow?.daily_avg != null) {
-        return r1(Number(statsRow.daily_avg) * days)
+        return Math.max(0, r1(Number(statsRow.daily_avg) * days))
       }
 
       let total = 0
@@ -304,7 +304,7 @@ export function useCalcs() {
           total += t.quantity
         }
       }
-      return total
+      return Math.max(0, total)
     }
 
     const getDailyAvg = (store, ingredientId, days = 14) => {
@@ -312,8 +312,8 @@ export function useCalcs() {
       // product_id sale bridge — catches spellings the name-keyed recipes map
       // drops). Local loop only for pairs the view doesn't cover / other spans.
       const statsRow = lhStats?.[store]?.[ingredientId]
-      if (statsRow?.daily_avg != null) return r1(Number(statsRow.daily_avg))
-      return r1(getConsumedForDays(store, ingredientId, days) / days)
+      if (statsRow?.daily_avg != null) return Math.max(0, r1(Number(statsRow.daily_avg)))
+      return Math.max(0, r1(getConsumedForDays(store, ingredientId, days) / days))
     }
 
     const isLowStock  = (store, ingredientId) => estimateCurrentStock(store, ingredientId) < getDailyAvg(store, ingredientId) * 3
@@ -351,7 +351,7 @@ export function useCalcs() {
 
     const getSaleIngredientImpact = (product, quantity) => {
       const recipe = recipes[product] ?? {}
-      return ingredients.map(p => ({ ...p, consumed: r1(quantity * (recipe[p.id] ?? 0)) })).filter(p => p.consumed > 0)
+      return ingredients.map(p => ({ ...p, consumed: r1(quantity * (recipe[p.id] ?? 0)) })).filter(p => p.consumed !== 0)
     }
 
     const getOpeningStock = (store, ingredientId) => { const win = getIngredientVarianceWindow(store, ingredientId); return win ? (win.opening.counts[ingredientId] ?? 0) : 0 }
@@ -373,7 +373,7 @@ export function useCalcs() {
     
     const getVariancePct = (store, ingredientId) => {
       const t = getSalesConsumption(store, ingredientId)
-      return t === 0 ? 0 : Math.round(getUnexplainedVariance(store, ingredientId) / t * 1000) / 10
+      return t <= 0 ? 0 : Math.round(getUnexplainedVariance(store, ingredientId) / t * 1000) / 10
     }
 
     return {

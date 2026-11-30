@@ -18,7 +18,10 @@
 -- (POS pseudo-products) fall back to a normalized-name match, retail only.
 -- Validated read-only vs live over 2026-11-01..15: all diffs are pure gains
 -- (finished SKUs + case-drifted drink spellings), no losses, no double paths.
--- Deploy by running this file in Databricks.
+-- Business rule revision: pos_consumption now reads directly from
+-- inventory_tabular.view_pos_sales_resolved (single source of truth; POS returns
+-- credit inventory back; inherits Path A/B/B_PKG/C/D and hyphen normalization).
+-- Deploy by running this file in Databricks (after view_pos_sales_resolved.sql).
 CREATE OR REPLACE VIEW inventory_tabular.view_current_inventory (
   store_id,
   store_code,
@@ -54,80 +57,11 @@ baseline AS (
                    ELSE concat(audit_date, 'T23:59:59') END AS TIMESTAMP) AS cut_ts
   FROM latest_audit WHERE rn = 1
 ),
-finished_link AS (
-  -- Path B universe: the SKU's own dim_ingredients row (item_class='finished')
-  -- depletes 1 шт per sale; deduped to one row per product_id; retail recipes
-  -- take precedence in pos_consumption below.
-  SELECT z.ingredient_id, z.product_id FROM (
-    SELECT i.ingredient_id, i.product_id,
-           ROW_NUMBER() OVER (PARTITION BY i.product_id ORDER BY i.ingredient_id) AS rn
-    FROM workspace.inventory_tabular.dim_ingredients i
-    WHERE i.item_class = 'finished' AND i.product_id IS NOT NULL
-  ) z WHERE rn = 1
-),
-dim_picked AS (
-  SELECT product_id, nkey FROM (
-    SELECT product_id,
-           lower(replace(trim(regexp_replace(product_ru, '\\s+', ' ')), 'ё', 'е')) AS nkey,
-           ROW_NUMBER() OVER (
-             PARTITION BY lower(replace(trim(regexp_replace(product_ru, '\\s+', ' ')), 'ё', 'е'))
-             ORDER BY COALESCE(is_active, FALSE) DESC, product_id DESC) AS rn
-    FROM workspace.gold.dim_product
-    WHERE product_ru IS NOT NULL
-  ) t WHERE rn = 1
-),
-product_map AS (
-  SELECT DISTINCT t.product, dp.product_id
-  FROM (SELECT DISTINCT product FROM workspace.default.transactions
-        WHERE NOT COALESCE(is_return, FALSE) AND qty > 0) t
-  JOIN dim_picked dp
-    ON dp.nkey = lower(replace(trim(regexp_replace(t.product, '\\s+', ' ')), 'ё', 'е'))
-),
-sales_stream AS (
-  SELECT t.datetime AS pos_ts, t.product, t.qty,
-         CASE t.store_name
-           WHEN 'НОВО КП' THEN 1 WHEN 'ГРИН ПАРК' THEN 2 WHEN 'БОН ПАССАЖ' THEN 3
-           WHEN 'ЧЕРНОМОРСКИЙ' THEN 4 WHEN 'СОВЕТОВ' THEN 5 WHEN 'ГАЛЕРЕЯ' THEN 6
-           WHEN 'ОЗМОЛЛ' THEN 10 WHEN 'КИОСК' THEN 13 WHEN 'АНАПА' THEN 11 WHEN 'ГЕЛЕНДЖИК' THEN 12
-         END AS store_id
-  FROM workspace.default.transactions t
-  -- Business rule: a returned drink still consumed its syrup. Count gross sales only.
-  WHERE NOT COALESCE(t.is_return, FALSE)
-    AND t.qty > 0
-),
 pos_consumption AS (
-  -- Path A: retail recipes joined by product_id (identity, not spelling).
-  SELECT s.store_id, r.ingredient_id, s.pos_ts,
-         SUM(s.qty * r.amount_per_serving) AS consumed_qty
-  FROM sales_stream s
-  JOIN product_map pm ON pm.product = s.product
-  JOIN workspace.inventory_tabular.fact_recipe_ingredients r
-    ON r.product_id = pm.product_id AND r.recipe_type = 'retail'
-  WHERE s.store_id IS NOT NULL
-  GROUP BY s.store_id, r.ingredient_id, s.pos_ts
-  UNION ALL
-  -- Path B: finished direct link (1 шт per sale), retail-precedence guard.
-  SELECT s.store_id, fl.ingredient_id, s.pos_ts,
-         SUM(s.qty) AS consumed_qty
-  FROM sales_stream s
-  JOIN product_map pm ON pm.product = s.product
-  JOIN finished_link fl ON fl.product_id = pm.product_id
-  WHERE s.store_id IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM workspace.inventory_tabular.fact_recipe_ingredients r2
-                    WHERE r2.product_id = pm.product_id AND r2.recipe_type = 'retail')
-  GROUP BY s.store_id, fl.ingredient_id, s.pos_ts
-  UNION ALL
-  -- Path C (fallback): recipes with NULL product_id (POS pseudo-products) by
-  -- normalized spelling, retail type only.
-  SELECT s.store_id, r.ingredient_id, s.pos_ts,
-         SUM(s.qty * r.amount_per_serving) AS consumed_qty
-  FROM sales_stream s
-  JOIN workspace.inventory_tabular.fact_recipe_ingredients r
-    ON r.product_id IS NULL AND r.recipe_type = 'retail'
-   AND lower(replace(trim(regexp_replace(r.recipe_product_name, '\\s+', ' ')), 'ё', 'е'))
-       = lower(replace(trim(regexp_replace(s.product, '\\s+', ' ')), 'ё', 'е'))
-  WHERE s.store_id IS NOT NULL
-  GROUP BY s.store_id, r.ingredient_id, s.pos_ts
+  SELECT store_id, ingredient_id, event_ts AS pos_ts,
+         SUM(consumed_qty) AS consumed_qty
+  FROM workspace.inventory_tabular.view_pos_sales_resolved
+  GROUP BY store_id, ingredient_id, event_ts
 ),
 po_receipts AS (
   SELECT po.store_id, pol.ingredient_id,

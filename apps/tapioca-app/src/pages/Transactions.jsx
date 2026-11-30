@@ -247,15 +247,15 @@ function SalesTab({ customFrom, customTo }) {
                           <span>·</span>
                           <span>{s.store}</span>
                         </div>
-                        <span className="text-sm font-semibold tabular-nums text-gray-800">
+                        <span className={`text-sm font-semibold tabular-nums ${s.quantity < 0 ? 'text-emerald-700' : 'text-gray-800'}`}>
                           {s.quantity} <span className="text-xs font-normal text-gray-400">{t('tx.cups')}</span>
                         </span>
                       </div>
                       <p className="text-sm font-medium text-gray-900 mb-1.5">{s.product}</p>
                       <div className="flex flex-wrap gap-1">
                         {impact.map(i => (
-                          <span key={i.id} className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-xs tabular-nums">
-                            {i.consumed} {i.unit} {i.name}
+                          <span key={i.id} className={`px-2 py-0.5 rounded text-xs tabular-nums ${i.consumed < 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                            {i.consumed < 0 ? `+${Math.abs(i.consumed)}` : i.consumed} {i.unit} {i.name}
                           </span>
                         ))}
                       </div>
@@ -268,9 +268,13 @@ function SalesTab({ customFrom, customTo }) {
                         <div className="flex flex-wrap gap-2">
                           {impact.map(i => (
                             <div key={i.id} className="bg-white rounded-lg px-3 py-2 border border-blue-200 text-xs">
-                              <p className="font-semibold text-gray-800">{i.consumed} {i.unit}</p>
+                              <p className={`font-semibold ${i.consumed < 0 ? 'text-emerald-700' : 'text-gray-800'}`}>
+                                {i.consumed < 0 ? `+${Math.abs(i.consumed)}` : i.consumed} {i.unit}
+                              </p>
                               <p className="text-gray-500">{i.name}</p>
-                              <p className="text-blue-400 mt-0.5">{t('tx.perCup', { qty: (i.consumed / s.quantity).toFixed(3) })}</p>
+                              <p className="text-blue-400 mt-0.5">
+                                {t('tx.perCup', { qty: s.quantity !== 0 ? Math.abs(i.consumed / s.quantity).toFixed(3) : '0.000' })}
+                              </p>
                             </div>
                           ))}
                         </div>
@@ -332,14 +336,14 @@ function SalesTab({ customFrom, customTo }) {
                           </td>
                           <td className="px-4 py-2.5 text-gray-800">{s.store}</td>
                           <td className="px-4 py-2.5 text-gray-800 text-xs">{s.product}</td>
-                          <td className="px-4 py-2.5 text-right tabular-nums font-medium text-gray-800 whitespace-nowrap">
+                          <td className={`px-4 py-2.5 text-right tabular-nums font-medium whitespace-nowrap ${s.quantity < 0 ? 'text-emerald-700' : 'text-gray-800'}`}>
                             {s.quantity} <span className="text-gray-400 font-normal text-xs">{t('tx.cups')}</span>
                           </td>
                           <td className="px-4 py-2.5">
                             <div className="flex flex-wrap gap-1.5">
                               {impact.map(i => (
-                                <span key={i.id} className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-xs tabular-nums">
-                                  {i.consumed} {i.unit} {i.name}
+                                <span key={i.id} className={`px-2 py-0.5 rounded text-xs tabular-nums ${i.consumed < 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                                  {i.consumed < 0 ? `+${Math.abs(i.consumed)}` : i.consumed} {i.unit} {i.name}
                                 </span>
                               ))}
                             </div>
@@ -354,9 +358,13 @@ function SalesTab({ customFrom, customTo }) {
                               <div className="flex flex-wrap gap-3">
                                 {impact.map(i => (
                                   <div key={i.id} className="bg-white rounded-lg px-3 py-2 border border-blue-200 text-xs">
-                                    <p className="font-semibold text-gray-800">{i.consumed} {i.unit}</p>
+                                    <p className={`font-semibold ${i.consumed < 0 ? 'text-emerald-700' : 'text-gray-800'}`}>
+                                      {i.consumed < 0 ? `+${Math.abs(i.consumed)}` : i.consumed} {i.unit}
+                                    </p>
                                     <p className="text-gray-500">{i.name}</p>
-                                    <p className="text-blue-400 mt-0.5">{t('tx.perCup', { qty: (i.consumed / s.quantity).toFixed(3) })}</p>
+                                    <p className="text-blue-400 mt-0.5">
+                                      {t('tx.perCup', { qty: s.quantity !== 0 ? Math.abs(i.consumed / s.quantity).toFixed(3) : '0.000' })}
+                                    </p>
                                   </div>
                                 ))}
                               </div>
