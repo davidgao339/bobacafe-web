@@ -1043,6 +1043,7 @@ def main():
         "view_ledger_daily.sql",
         "view_stock_stats.sql",
         "view_pos_sales_unmapped_dq.sql",
+        "view_production_boms.sql",
         "view_item_unit_cost.sql",
         "view_product_recipe_cogs.sql",
     ):

@@ -54,8 +54,8 @@ LINK_CLASSES = ('finished', 'intermediate')
 
 
 def norm(name):
-    """Normalize a product/item name for matching (case, ё, whitespace)."""
-    return re.sub(r"\s+", " ", str(name or '').lower().replace('ё', 'е')).strip()
+    """Normalize a product/item name for matching (case, ё, hyphen, whitespace)."""
+    return re.sub(r"\s+", " ", str(name or '').lower().replace('ё', 'е').replace('-', ' ')).strip()
 
 
 def classify_item(name, product_type, whs_only, prod_refs, retail_refs):

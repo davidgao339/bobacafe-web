@@ -35,8 +35,8 @@ export default function DailyLedger({ initialIngredientId }) {
   const [lhDaily, setLhDaily] = useState(null)
   useEffect(() => {
     let cancelled = false
-    if (!settings?.token || !settings?.warehouseId || !selectedIdState) return
-    fetchLedgerDaily(settings.token, settings.warehouseId, 'WHS', selectedIdState)
+    if (!selectedIdState) return
+    fetchLedgerDaily(settings?.token || '', settings?.warehouseId || '', 'WHS', selectedIdState)
       .then(rows => { if (!cancelled) setLhDaily({ ingredientId: selectedIdState, rows }) })
       .catch(err => console.error('Lakehouse daily ledger fetch failed; using local ledger', err))
     return () => { cancelled = true }

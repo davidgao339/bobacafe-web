@@ -669,6 +669,8 @@ function RecipesTab() {
     resetIngPicker()
   }
 
+  const normKey = (s) => String(s ?? '').toLowerCase().replace(/ё/g, 'е').replace(/-/g, ' ').replace(/\s+/g, ' ').trim()
+
   const saveDraft = () => {
     setConfig(prev => {
       const recipe = {}
@@ -676,7 +678,36 @@ function RecipesTab() {
         const num = parseFloat(val)
         if (!isNaN(num) && num > 0) recipe[Number(id)] = num
       })
-      return { ...prev, recipes: { ...prev.recipes, [selected]: recipe } }
+      const next = { ...prev, recipes: { ...prev.recipes, [selected]: recipe } }
+
+      // Auto-provision a dim_ingredients SKU if this newly authored production
+      // product does not have one yet so Production can immediately produce it.
+      if (Object.keys(recipe).length > 0 && selected) {
+        const targetNorm = normKey(selected)
+        const dimMatch = (prev.dimProducts || []).find(p => p.productRu === selected)
+          || (prev.dimProducts || []).find(p => normKey(p.productRu) === targetNorm && p.isActive)
+        const hasSku = (prev.ingredients || []).some(
+          i => (dimMatch?.productId != null && i.productId === dimMatch.productId) || normKey(i.name) === targetNorm
+        )
+        if (!hasSku) {
+          const detected = detectProductType(selected, 'шт')?.id || 'other'
+          const newSku = {
+            id: prev._nextIngId,
+            name: selected,
+            unit: 'шт',
+            supplierId: null,
+            productType: detected,
+            warehouseOnly: false,
+            hidden: false,
+            itemClass: ['mochi', 'pancakes', 'corndogs'].includes(detected) ? 'finished' : 'intermediate',
+            productId: dimMatch?.productId ?? null,
+          }
+          next.ingredients = [...(prev.ingredients || []), newSku]
+          next.allIngredients = [...((prev.allIngredients?.length ? prev.allIngredients : prev.ingredients) || []), newSku]
+          next._nextIngId = prev._nextIngId + 1
+        }
+      }
+      return next
     })
     saveUnitPay?.(selected, draftUnitPay)
     setEditing(false)

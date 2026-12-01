@@ -4,6 +4,10 @@ import { PlusCircle, Package, ArrowDown, ArrowUp, X, CheckCircle, AlertTriangle,
 
 const TODAY = new Date().toISOString().slice(0, 10)
 
+function normProdKey(s) {
+  return String(s ?? '').toLowerCase().replace(/ё/g, 'е').replace(/-/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
 function getRecipeForProduct(ing, config) {
   if (!ing || !config?.recipes) return null
   // 1. Direct match on ingredient name
@@ -13,10 +17,10 @@ function getRecipeForProduct(ing, config) {
     const dim = config.dimProducts.find(p => p.productId === ing.productId)
     if (dim && config.recipes[dim.productRu]) return config.recipes[dim.productRu]
   }
-  // 3. Case-insensitive and trimmed name match
-  const ingNorm = (ing.name || '').toLowerCase().replace(/\s+/g, ' ').trim()
+  // 3. Normalized name match (case, ё -> е, hyphen -> space, whitespace)
+  const ingNorm = normProdKey(ing.name)
   for (const [key, rec] of Object.entries(config.recipes)) {
-    if (key.toLowerCase().replace(/\s+/g, ' ').trim() === ingNorm) {
+    if (normProdKey(key) === ingNorm) {
       return rec
     }
   }
@@ -39,6 +43,12 @@ export default function Production({ role }) {
 
   const ingredients = config.ingredients || []
   const products = ingredients.filter(i => getRecipeForProduct(i, config))
+  const unlinkedRecipes = useMemo(() => {
+    const matchedRecipes = new Set(products.map(ing => getRecipeForProduct(ing, config)).filter(Boolean))
+    return Object.entries(config.recipes || {})
+      .filter(([, rec]) => rec && Object.keys(rec).length > 0 && !matchedRecipes.has(rec))
+      .map(([name]) => name)
+  }, [config, products])
 
   const selectedProduct = ingredients.find(i => Number(i.id) === Number(outputId))
   const recipe = selectedProduct ? getRecipeForProduct(selectedProduct, config) : null
@@ -52,7 +62,8 @@ export default function Production({ role }) {
     if (!isValid) return
     
     const isEditing = !!editingEventId
-    const prodId = isEditing ? editingEventId : `PROD-${Date.now()}`
+    const baseTs = Date.now()
+    const prodId = isEditing ? editingEventId : `PROD-${baseTs}`
     
     // Combine Date and Time in local timezone, convert to ISO
     let timestamp
@@ -65,7 +76,7 @@ export default function Production({ role }) {
     const newTransactions = []
     
     newTransactions.push({
-      id: isEditing ? `T-${Date.now()}-1` : undefined, // addTransaction handles id generation if undefined
+      id: `T-${baseTs}-out`,
       ingredientId: Number(outputId),
       store: 'Warehouse',
       date: prodDate,
@@ -80,7 +91,7 @@ export default function Production({ role }) {
       const ingId = Number(ingIdStr)
       const inputQty = qtyPerUnit * qtyNum
       newTransactions.push({
-        id: isEditing ? `T-${Date.now()}-2-${idx}` : undefined,
+        id: `T-${baseTs}-in-${idx}`,
         ingredientId: ingId,
         store: 'Warehouse',
         date: prodDate,
@@ -342,6 +353,12 @@ export default function Production({ role }) {
                         </div>
                       )}
                     </div>
+                    {unlinkedRecipes.length > 0 && (
+                      <div className="mt-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800">
+                        <span className="font-medium">Recipes missing an output SKU in Ingredients:</span>{' '}
+                        {unlinkedRecipes.join(', ')}
+                      </div>
+                    )}
                   </div>
 
                   {selectedProduct && !hasRecipe && (
