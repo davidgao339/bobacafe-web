@@ -163,7 +163,7 @@ function AppContent({ role, onLogout }) {
           <Route path="/pos" element={<PurchaseOrders />} />
           <Route path="/production" element={<Production role={role} />} />
           <Route path="/payroll" element={<Payroll />} />
-          <Route path="/adjustments" element={<Adjustments />} />
+          <Route path="/adjustments" element={<Adjustments role={role} />} />
           <Route path="/recipes" element={<Recipes />} />
           <Route path="/audit" element={<Audit />} />
           <Route path="/ledger" element={<Ledger />} />

@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { useConfig } from '../context/ConfigContext'
 import { PlusCircle, Package, ArrowDown, ArrowUp, X, CheckCircle, AlertTriangle, Trash2, ChevronDown, ChevronUp } from 'lucide-react'
 
-const TODAY = new Date().toISOString().slice(0, 10)
+const todayStr = () => new Date().toLocaleDateString('en-CA')
 
 function normProdKey(s) {
   return String(s ?? '').toLowerCase().replace(/ё/g, 'е').replace(/-/g, ' ').replace(/\s+/g, ' ').trim()
@@ -36,7 +36,7 @@ export default function Production({ role }) {
   
   const [outputId, setOutputId] = useState('')
   const [outputQty, setOutputQty] = useState('')
-  const [prodDate, setProdDate] = useState(TODAY)
+  const [prodDate, setProdDate] = useState(() => todayStr())
   const [prodTime, setProdTime] = useState(() => new Date().toTimeString().slice(0, 5))
   const [search, setSearch] = useState('')
   const [isOpen, setIsOpen] = useState(false)
@@ -111,7 +111,7 @@ export default function Production({ role }) {
 
     setOutputId('')
     setOutputQty('')
-    setProdDate(TODAY)
+    setProdDate(todayStr())
     setProdTime(new Date().toTimeString().slice(0, 5))
     setIsCreating(false)
     setEditingEventId(null)
@@ -123,9 +123,9 @@ export default function Production({ role }) {
       setOutputId(String(ev.yield.ingredientId))
       setOutputQty(String(ev.yield.quantity))
     }
-    setProdDate(ev.date)
-    const dt = new Date(ev.timestamp)
-    const localTime = dt.toTimeString().slice(0, 5)
+    setProdDate(ev.date || todayStr())
+    const dt = ev.timestamp ? new Date(ev.timestamp) : null
+    const localTime = dt && !isNaN(dt.getTime()) ? dt.toTimeString().slice(0, 5) : new Date().toTimeString().slice(0, 5)
     setProdTime(localTime)
     setIsCreating(true)
   }
@@ -144,7 +144,7 @@ export default function Production({ role }) {
         grouped[p.poId].usages.push(p)
       }
     }
-    return Object.values(grouped).sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+    return Object.values(grouped).sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))
   }, [data.transactions])
 
   const ingredientName = (id) => ingredients.find(p => Number(p.id) === Number(id))?.name ?? 'Unknown'
@@ -159,7 +159,7 @@ export default function Production({ role }) {
             setEditingEventId(null)
             setOutputId('')
             setOutputQty('')
-            setProdDate(TODAY)
+            setProdDate(todayStr())
             setProdTime(new Date().toTimeString().slice(0, 5))
             setIsCreating(true)
           }}

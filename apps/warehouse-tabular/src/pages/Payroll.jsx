@@ -20,7 +20,14 @@ import {
 // ─── Date Helpers ─────────────────────────────────────────────────────────────
 
 function toDateStr(d) {
-  return d.toISOString().slice(0, 10)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function normPayKey(s) {
+  return String(s ?? '').toLowerCase().replace(/ё/g, 'е').replace(/-/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
 function getPresetDates(preset) {
@@ -79,10 +86,30 @@ export default function Payroll() {
   const [expandedRows, setExpandedRows] = useState({})
 
   const ingredients = config.ingredients || []
+  const dimProducts = config.dimProducts || []
   const unitPayMap = config.unitPay || {}
 
-  const ingredientName = (id) => ingredients.find(i => i.id === id)?.name ?? 'Unknown'
-  const ingredientUnit = (id) => ingredients.find(i => i.id === id)?.unit ?? 'ед.'
+  const resolveRate = useMemo(() => {
+    const normUnitPay = new Map(Object.entries(unitPayMap).map(([k, v]) => [normPayKey(k), v]))
+    return (prodName, ingId) => {
+      if (unitPayMap[prodName] != null) return unitPayMap[prodName]
+      const byNorm = normUnitPay.get(normPayKey(prodName))
+      if (byNorm != null) return byNorm
+      const ing = ingredients.find(i => Number(i.id) === Number(ingId))
+      if (ing?.productId != null) {
+        const dim = dimProducts.find(p => Number(p.productId) === Number(ing.productId))
+        if (dim?.productRu && unitPayMap[dim.productRu] != null) return unitPayMap[dim.productRu]
+        if (dim?.productRu) {
+          const byDimNorm = normUnitPay.get(normPayKey(dim.productRu))
+          if (byDimNorm != null) return byDimNorm
+        }
+      }
+      return 0
+    }
+  }, [unitPayMap, ingredients, dimProducts])
+
+  const ingredientName = (id) => ingredients.find(i => Number(i.id) === Number(id))?.name ?? 'Unknown'
+  const ingredientUnit = (id) => ingredients.find(i => Number(i.id) === Number(id))?.unit ?? 'ед.'
 
   const handlePreset = (presetKey) => {
     setActivePreset(presetKey)
@@ -139,7 +166,7 @@ export default function Payroll() {
 
     // Compute line totals and missing rates
     const items = Object.values(grouped).map(item => {
-      const rate = unitPayMap[item.name] ?? 0
+      const rate = resolveRate(item.name, item.ingredientId)
       const totalPay = item.totalQty * rate
       return {
         ...item,
@@ -162,7 +189,7 @@ export default function Payroll() {
       missingRatesCount,
       totalProductsCount: items.length,
     }
-  }, [data.transactions, from, to, unitPayMap, ingredients])
+  }, [data.transactions, from, to, resolveRate, ingredients])
 
   const handlePrint = () => {
     window.print()

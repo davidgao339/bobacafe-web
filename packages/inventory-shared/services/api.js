@@ -24,22 +24,22 @@ export async function fetchDatabricksSales(token, warehouseId, fromDate, toDate)
 
   const cleanStatement = statement.replace(/\s+/g, ' ').trim()
 
-  // The worker serves the Databricks proxy at ROOT (POST / → statements API);
-  // there is no /databricks-proxy/… route (it 404s on the vite dev server).
-  // Absolute URL — the worker serves CORS.
-  const apiPath = BACKUP_BASE
-    
+  // Route via /lh/sql when no user PAT is configured; otherwise post to root proxy.
+  const apiPath = token ? BACKUP_BASE : `${BACKUP_BASE}/lh/sql`
+  const headers = token
+    ? { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }
+    : { 'Content-Type': 'application/json' }
+  const reqBody = token
+    ? { statement: cleanStatement, warehouse_id: warehouseId, wait_timeout: '50s' }
+    : { statement: cleanStatement }
+
   let lastErr
   for (let i = 0; i < 5; i++) {
     try {
       const resp = await fetch(apiPath, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ 
-          statement: cleanStatement, 
-          warehouse_id: warehouseId, 
-          wait_timeout: '50s' 
-        }),
+        headers,
+        body: JSON.stringify(reqBody),
       })
 
       if (!resp.ok) {
@@ -53,7 +53,8 @@ export async function fetchDatabricksSales(token, warehouseId, fromDate, toDate)
         throw new Error(`Databricks Error (${resp.status}): ${parsedMsg || 'Empty response'}`)
       }
 
-      const result = await resp.json()
+      const raw = await resp.json()
+      const result = token ? raw : (raw.results?.[0] || raw)
       if (result.status?.state !== 'SUCCEEDED') {
         throw new Error(result.status?.error?.message ?? `Query ended: ${result.status?.state}`)
       }

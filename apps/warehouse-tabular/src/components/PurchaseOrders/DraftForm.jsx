@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useLanguage } from '../../context/LanguageContext'
 
-const TODAY = new Date().toISOString().slice(0, 10)
+const todayStr = () => new Date().toLocaleDateString('en-CA')
 
 export const OVERHEAD_CATEGORIES = [
   { id: 'Supplies', label: 'Расходники / Хозтовары' },
@@ -31,7 +31,7 @@ export default function DraftForm({
 }) {
   const { t } = useLanguage()
   const [store,          setStore]          = useState(initialStore ?? stores?.[0] ?? '')
-  const [createdDate,    setCreatedDate]    = useState(initialCreatedDate ?? TODAY)
+  const [createdDate,    setCreatedDate]    = useState(() => initialCreatedDate ?? todayStr())
   const [days,           setDays]           = useState(7)
   const [bufferPct,      setBufferPct]      = useState(5)
   const [fromLocation,   setFromLocation]   = useState(initialFromLocation ?? null)
@@ -523,7 +523,11 @@ export default function DraftForm({
           </div>
           <div className="flex items-center gap-2">
             <label className="text-xs font-medium text-gray-600">{t('po.from')}</label>
-            <select value={fromLocation ?? ''} onChange={e => setFromLocation(e.target.value || null)}
+            <select value={fromLocation ?? ''} onChange={e => {
+              const v = e.target.value || null
+              setFromLocation(v)
+              if (v && toLocation) setStore(toLocation)
+            }}
               className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white">
               <option value="">— Внешний поставщик —</option>
               {locationOptions.map(s => <option key={s}>{s}</option>)}
@@ -531,7 +535,11 @@ export default function DraftForm({
           </div>
           <div className="flex items-center gap-2">
             <label className="text-xs font-medium text-gray-600">{t('po.to')}</label>
-            <select value={toLocation ?? ''} onChange={e => setToLocation(e.target.value || null)}
+            <select value={toLocation ?? ''} onChange={e => {
+              const v = e.target.value || null
+              setToLocation(v)
+              if (v && fromLocation) setStore(v)
+            }}
               className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white">
               <option value="">—</option>
               {locationOptions.map(s => <option key={s}>{s}</option>)}

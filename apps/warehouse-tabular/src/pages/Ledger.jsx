@@ -35,6 +35,7 @@ export default function DailyLedger({ initialIngredientId }) {
   const [lhDaily, setLhDaily] = useState(null)
   useEffect(() => {
     let cancelled = false
+    setLhDaily(null)
     if (!selectedIdState) return
     fetchLedgerDaily(settings?.token || '', settings?.warehouseId || '', 'WHS', selectedIdState)
       .then(rows => { if (!cancelled) setLhDaily({ ingredientId: selectedIdState, rows }) })
@@ -66,7 +67,15 @@ export default function DailyLedger({ initialIngredientId }) {
       .filter(ing => !q || ing.name.toLowerCase().includes(q))
       .map(ing => {
         const estimate = calcs.estimateCurrentStock(selectedStore, ing.id)
-        return { id: ing.id, name: ing.name, unit: ing.unit, estimate, productType: getProductType(ing) || 'ingredient' }
+        const ptObj = getProductType(ing)
+        return {
+          id: ing.id,
+          name: ing.name,
+          unit: ing.unit,
+          estimate,
+          productType: ptObj?.id || 'other',
+          productTypeLabel: ptObj?.nameRu || ptObj?.name || 'Прочее',
+        }
       })
     
     const groups = {}
@@ -239,7 +248,7 @@ export default function DailyLedger({ initialIngredientId }) {
     data.purchaseOrders
       .filter(po =>
         po.store === selectedStore &&
-        po.status === 'received' &&
+        (po.status === 'received' || po.status === 'partially_received') &&
         !(po.fromLocation && po.toLocation)
       )
       .forEach(po => {
@@ -250,7 +259,7 @@ export default function DailyLedger({ initialIngredientId }) {
 
         const line = po.lines.find(l => l.ingredientId === selectedId)
         if (!line) return
-        const qty = line.received ?? line.ordered ?? 0
+        const qty = po.status === 'partially_received' ? (line.received ?? 0) : (line.received ?? line.ordered ?? 0)
         if (!qty) return
 
         ensure(d)
@@ -401,7 +410,7 @@ export default function DailyLedger({ initialIngredientId }) {
               <div key={pt}>
                 <div className="bg-gray-100 px-3 py-1.5 border-y border-gray-200 sticky top-0 z-10 flex justify-between items-center">
                   <h3 className="text-[10px] font-bold text-gray-700 uppercase tracking-wider">
-                    {pt === 'product' ? 'Finished Products' : 'Raw Ingredients'}
+                    {items[0]?.productTypeLabel || pt}
                   </h3>
                 </div>
                 {items.map(ing => (

@@ -8,13 +8,9 @@ function CountTab({ date, setDate }) {
   const { config, data, addAudit, stores } = useConfig()
   const { t } = useLanguage()
 
-  // Fool-proofing: the audit store is confirmed explicitly. The stores app
-  // starts with NO default and forces a pick; here there is exactly one
-  // location (Warehouse), so it is preselected — the save confirmation below
-  // still gates the write.
-  const [store, setStoreState] = useState('Warehouse')
+  // Warehouse app audits Warehouse only.
+  const store = 'Warehouse'
   const [confirmOpen, setConfirmOpen] = useState(false)
-  const retailStores = (stores || []).filter(s => s !== 'Warehouse')
   const [counts,  setCounts]  = useState({})
   const [saved,   setSaved]   = useState(false)
   const [search,  setSearch]  = useState('')
@@ -140,28 +136,9 @@ function CountTab({ date, setDate }) {
           <div className="flex items-center gap-2 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
             <span className="text-xs font-medium text-blue-700">{t('audit.countingStore')}:</span>
             <span className="text-sm font-bold text-blue-900">{store}</span>
-            <button onClick={() => changeStore(null)}
-              className="text-xs text-blue-600 hover:text-blue-800 underline underline-offset-2">
-              {t('audit.changeStore')}
-            </button>
           </div>
         )}
       </div>
-
-      {!store && (
-        <div className="bg-white rounded-xl border-2 border-dashed border-blue-300 p-6 mb-6">
-          <h3 className="text-base font-semibold text-gray-900">{t('audit.chooseStore')}</h3>
-          <p className="text-sm text-gray-500 mt-0.5 mb-4">{t('audit.chooseStoreHint')}</p>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {retailStores.map(s => (
-              <button key={s} onClick={() => changeStore(s)}
-                className="px-4 py-3 rounded-lg border border-gray-300 bg-white hover:border-blue-500 hover:bg-blue-50 active:bg-blue-100 text-sm font-semibold text-gray-800 transition-colors">
-                {s}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       {existingAudit && (
         <div className="mb-4 flex items-center gap-2 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5">
@@ -198,16 +175,17 @@ function CountTab({ date, setDate }) {
 
           const groups = {}
           sorted.forEach(p => {
-            const pt = getProductType(p) || 'ingredient'
-            if (!groups[pt]) groups[pt] = []
-            groups[pt].push(p)
+            const ptObj = getProductType(p)
+            const ptKey = ptObj?.id || 'other'
+            if (!groups[ptKey]) groups[ptKey] = { label: ptObj?.nameRu || ptObj?.name || 'Прочее', items: [] }
+            groups[ptKey].items.push(p)
           })
 
-          return Object.entries(groups).map(([pt, items]) => (
+          return Object.entries(groups).map(([pt, { label, items }]) => (
             <div key={pt} className="mb-4 last:mb-0">
               <div className="bg-gray-100 px-4 py-2 border-y border-gray-200 sticky top-0 z-10 flex justify-between items-center">
                 <h3 className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                  {pt === 'product' ? 'Finished Products' : 'Raw Ingredients'}
+                  {label}
                 </h3>
                 <span className="text-xs text-gray-500 font-medium">{items.length} items</span>
               </div>
@@ -432,7 +410,7 @@ function HistoryTab() {
 
                     {(isExpanded || isEditing) && (
                       <tr className={`border-b ${isEditing ? 'bg-blue-50 border-blue-200' : 'bg-blue-50 border-blue-100'}`}>
-                        <td colSpan={5} className="px-6 py-4">
+                        <td colSpan={4} className="px-6 py-4">
                           {isEditing ? (
                             <>
                               <p className="text-xs text-blue-700 font-medium mb-3">
@@ -621,7 +599,7 @@ function ImportTab() {
       const qtyRaw  = cells[iQty]?.trim()   ?? ''
       const errors = []
 
-      if (!stores.includes(store)) errors.push(`unknown store "${store}"`)
+      if (store !== 'Warehouse') errors.push(`invalid store "${store}" (Warehouse only)`)
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) errors.push(`invalid date "${cells[iDate]?.trim()}"`)
       const time = timeRaw ? normalizeTime(timeRaw) : null
       if (timeRaw && !time) errors.push(`invalid time "${timeRaw}" (use 24h HH:mm)`)

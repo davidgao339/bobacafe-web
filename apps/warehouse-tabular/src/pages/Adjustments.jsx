@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { useConfig } from '../context/ConfigContext'
 import { PlusCircle, FileBox, X, CheckCircle, Trash2, ArrowUp, ArrowDown } from 'lucide-react'
 
-const TODAY = new Date().toISOString().slice(0, 10)
+const todayStr = () => new Date().toLocaleDateString('en-CA')
 
 export default function Adjustments({ role }) {
   const { config, data, addTransaction, deleteTransaction } = useConfig()
@@ -23,7 +23,7 @@ export default function Adjustments({ role }) {
     addTransaction({
       ingredientId: Number(adjIngredient),
       store: 'Warehouse',
-      date: TODAY,
+      date: todayStr(),
       type: 'adjustment',
       quantity: adjType === 'loss' ? -parseFloat(adjQty) : parseFloat(adjQty),
       poId: `ADJ-${Date.now()}`,
@@ -39,7 +39,7 @@ export default function Adjustments({ role }) {
   const adjustmentEvents = useMemo(() => {
     return data.transactions
       .filter(t => t.type === 'adjustment' && t.poId && String(t.poId).startsWith('ADJ-'))
-      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+      .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))
   }, [data.transactions])
 
   const ingredientName = (id) => ingredients.find(p => p.id === id)?.name ?? 'Unknown'

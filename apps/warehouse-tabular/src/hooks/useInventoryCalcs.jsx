@@ -116,11 +116,14 @@ export function useCalcs() {
       const toVar = win?.closing.date ?? '9999-12-31'
       
       if (t.type !== 'adjustment') {
-        if (date > fromVar && date <= toVar) {
-          directConsumption[store][ingId] += qty
-        }
-        if (date > from7d && date <= to7d) {
-          txConsumed7d[store][ingId] += qty
+        const consumedAmt = t.type === 'production' ? (qty < 0 ? -qty : 0) : qty
+        if (consumedAmt !== 0) {
+          if (date > fromVar && date <= toVar) {
+            directConsumption[store][ingId] += consumedAmt
+          }
+          if (date > from7d && date <= to7d) {
+            txConsumed7d[store][ingId] += consumedAmt
+          }
         }
       } else {
         if (!(qty < 0 && t.poId)) {
@@ -237,7 +240,11 @@ export function useCalcs() {
       
       for (const t of data.transactions) {
         if (t.store === store && t.ingredientId === ingredientId && t.date > fromDate && t.date <= toDate && t.type !== 'adjustment') {
-          total += t.quantity
+          if (t.type === 'production') {
+            if (t.quantity < 0) total += -t.quantity
+          } else {
+            total += t.quantity
+          }
         }
       }
       return Math.max(0, total)

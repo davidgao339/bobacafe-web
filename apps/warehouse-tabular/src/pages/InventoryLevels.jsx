@@ -21,7 +21,7 @@ function Sparkline({ values }) {
 
 export default function InventoryLevels() {
   const navigate = useNavigate()
-  const { config, data, sales, posWaste } = useConfig()
+  const { config, data, lhBalancesByStore } = useConfig()
   const { estimateCurrentStock, getDailyAvg, getLastAudit, getOrderQty } = useCalcs()
   const { t } = useLanguage()
   
@@ -54,10 +54,12 @@ export default function InventoryLevels() {
   }
 
   const stockLevel = (store, ing) => {
-    const hasAudit = !!getLastAudit(store)
-    const hasPO    = data.purchaseOrders.some(po => po.store === store && po.status === 'received' &&
-                       po.lines.some(l => l.ingredientId === ing.id && l.ordered > 0))
-    const hasData  = hasAudit || hasPO
+    const hasLhBal = lhBalancesByStore?.[store]?.[ing.id] != null
+    const hasAudit = data.audits.some(a => a.store === store && a.counts?.[ing.id] != null)
+    const hasPO    = data.purchaseOrders.some(po => po.store === store && (po.status === 'received' || po.status === 'partially_received') &&
+                       po.lines.some(l => l.ingredientId === ing.id && (l.received || l.ordered) > 0))
+    const hasTx    = data.transactions.some(t => t.store === store && t.ingredientId === ing.id)
+    const hasData  = hasLhBal || hasAudit || hasPO || hasTx
     const qty      = estimateCurrentStock(store, ing.id)
     const daily    = getDailyAvg(store, ing.id)
     const daysLeft = daily > 0 ? qty / daily : null
@@ -81,17 +83,21 @@ export default function InventoryLevels() {
     const auditLabel = lastAudit ? t('levels.lastAudit', { date: lastAudit.date }) : t('levels.noAudit')
 
     // Last-7-day usage per ingredient per day, for the sparkline column
-    const sparkTo    = sales.length > 0 ? sales[0].date : new Date().toISOString().slice(0, 10)
+    const sparkTo    = new Date().toLocaleDateString('en-CA')
     const sparkDates = [...Array(7)].map((_, i) => {
       const d = new Date(sparkTo + 'T12:00:00'); d.setDate(d.getDate() - (6 - i))
       return d.toISOString().slice(0, 10)
     })
-    const rowsByDate = {}
-    ;[...sales, ...posWaste]
-      .filter(s => s.store === store && s.date >= sparkDates[0] && s.date <= sparkTo)
-      .forEach(s => { (rowsByDate[s.date] ??= []).push(s) })
-    const sparkFor = (ingId) => sparkDates.map(d =>
-      (rowsByDate[d] ?? []).reduce((sum, s) => sum + s.quantity * (config.recipes[s.product]?.[ingId] ?? 0), 0))
+    const txByDateIng = {}
+    data.transactions
+      .filter(t => t.store === store && t.date >= sparkDates[0] && t.date <= sparkTo && t.type !== 'adjustment')
+      .forEach(t => {
+        const amt = t.type === 'production' ? (t.quantity < 0 ? -t.quantity : 0) : t.quantity
+        if (amt > 0) {
+          ;(txByDateIng[t.date] ??= {})[t.ingredientId] = (txByDateIng[t.date][t.ingredientId] || 0) + amt
+        }
+      })
+    const sparkFor = (ingId) => sparkDates.map(d => txByDateIng[d]?.[ingId] ?? 0)
 
     const rows = ingredients
       .filter(ing => !q || ing.name.toLowerCase().includes(q))

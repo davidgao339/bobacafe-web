@@ -242,53 +242,31 @@ export function ConfigProvider({ children }) {
   useEffect(() => {
     async function loadFromLh() {
       try {
-        const useLh = Boolean(settings?.token && settings?.warehouseId)
-        const lh = qk => fetchLh(settings.token, settings.warehouseId, qk).then(coerceLhRows)
+        const token = settings?.token || ''
+        const warehouseId = settings?.warehouseId || ''
+        const lhOrD1 = (qk, d1Fallback) =>
+          fetchLh(token, warehouseId, qk)
+            .then(coerceLhRows)
+            .catch(err => {
+              console.warn(`LH ${qk} load failed, falling back to D1:`, err)
+              return d1Fallback()
+            })
 
-        const loadRecipesWithFallback = async (queryKey, recipeType) => {
-          try {
-            const rows = await fetchLh(settings?.token || '', settings?.warehouseId || '', queryKey).then(coerceLhRows)
-            if (rows && rows.length > 0) return rows
-          } catch (e) {
-            console.warn(`LH ${queryKey} load failed, falling back to D1:`, e)
-          }
-          return queryD1('SELECT recipe_product_name, ingredient_id, amount_per_serving FROM fact_recipe_ingredients WHERE recipe_type = ?', [recipeType]).catch(() => [])
-        }
-
-        const [storesRes, aliasesRes, ingRes, recRes, recRetailRes, suppRes, txRes, posRes, linesRes, audHeadersRes, audCountsRes, payRes, prodRes] = useLh
-          ? await Promise.all([
-              lh('stores'),
-              Promise.resolve([]),
-              lh('ingredients'),
-              lh('recipes').catch(() => queryD1("SELECT recipe_product_name, ingredient_id, amount_per_serving FROM fact_recipe_ingredients WHERE recipe_type = 'production'").catch(() => [])),
-              lh('recipesRetail').catch(() => queryD1("SELECT recipe_product_name, ingredient_id, amount_per_serving FROM fact_recipe_ingredients WHERE recipe_type = 'retail'").catch(() => [])),
-              lh('suppliers'),
-              lh('transactions'),
-              lh('purchaseOrders'),
-              lh('poLines'),
-              lh('auditHeaders'),
-              lh('auditCounts'),
-              lh('cookUnitPay'),
-              // Product master is best-effort: a gold-schema permission error
-              // must not take down the whole load — the Recipes tab falls
-              // back to its legacy sales-derived universe.
-              lh('dimProduct').catch(() => []),
-            ])
-          : await Promise.all([
-              queryD1('SELECT * FROM dim_stores ORDER BY store_id ASC'),
-              queryD1('SELECT * FROM dim_store_aliases'),
-              queryD1('SELECT ingredient_id AS id, ingredient_name AS name, unit, product_type AS productType, supplier_id AS supplierId, supplier_name AS supplierName, is_warehouse_only AS warehouseOnly, is_hidden AS hidden, cost_per_unit AS costPerUnit, last_purchase_cost AS lastPurchaseCost, wac_cost_30d AS wacCost30d FROM dim_ingredients'),
-              loadRecipesWithFallback('recipes', 'production'),
-              loadRecipesWithFallback('recipesRetail', 'retail'),
-              queryD1('SELECT * FROM suppliers'),
-              queryD1('SELECT transaction_id AS id, store_id AS storeId, store_code AS storeCode, transaction_date AS date, transaction_timestamp AS timestamp, transaction_type AS type, ingredient_id AS ingredientId, ingredient_name AS ingredientName, quantity, po_id AS poId, reason FROM fact_inventory_transactions ORDER BY transaction_date DESC, transaction_timestamp DESC'),
-              queryD1('SELECT * FROM fact_purchase_orders ORDER BY po_id DESC'),
-              queryD1('SELECT * FROM fact_purchase_order_lines ORDER BY po_id, line_index ASC'),
-              queryD1('SELECT audit_id AS id, store_id AS storeId, store_code AS storeCode, audit_date AS date, audit_timestamp AS timestamp, status FROM fact_audit_headers ORDER BY audit_date DESC, audit_timestamp DESC'),
-              queryD1('SELECT audit_id, ingredient_id, count_quantity FROM fact_audit_counts'),
-              queryD1("SELECT product_name, pay_rate FROM dim_cook_unit_pay").catch(() => []),
-              fetchLh(settings?.token || '', settings?.warehouseId || '', 'dimProduct').then(coerceLhRows).catch(() => []),
-            ])
+        const [storesRes, aliasesRes, ingRes, recRes, recRetailRes, suppRes, txRes, posRes, linesRes, audHeadersRes, audCountsRes, payRes, prodRes] = await Promise.all([
+          lhOrD1('stores', () => queryD1('SELECT * FROM dim_stores ORDER BY store_id ASC')),
+          Promise.resolve([]),
+          lhOrD1('ingredients', () => queryD1('SELECT ingredient_id AS id, ingredient_name AS name, unit, product_type AS productType, supplier_id AS supplierId, supplier_name AS supplierName, is_warehouse_only AS warehouseOnly, is_hidden AS hidden, cost_per_unit AS costPerUnit, last_purchase_cost AS lastPurchaseCost, wac_cost_30d AS wacCost30d FROM dim_ingredients')),
+          lhOrD1('recipes', () => queryD1("SELECT recipe_product_name, ingredient_id, amount_per_serving FROM fact_recipe_ingredients WHERE recipe_type = 'production'").catch(() => [])),
+          lhOrD1('recipesRetail', () => queryD1("SELECT recipe_product_name, ingredient_id, amount_per_serving FROM fact_recipe_ingredients WHERE recipe_type = 'retail'").catch(() => [])),
+          lhOrD1('suppliers', () => queryD1('SELECT * FROM suppliers')),
+          lhOrD1('transactions', () => queryD1('SELECT transaction_id AS id, store_id AS storeId, store_code AS storeCode, transaction_date AS date, transaction_timestamp AS timestamp, transaction_type AS type, ingredient_id AS ingredientId, ingredient_name AS ingredientName, quantity, po_id AS poId, reason FROM fact_inventory_transactions ORDER BY transaction_date DESC, transaction_timestamp DESC')),
+          lhOrD1('purchaseOrders', () => queryD1('SELECT * FROM fact_purchase_orders ORDER BY po_id DESC')),
+          lhOrD1('poLines', () => queryD1('SELECT * FROM fact_purchase_order_lines ORDER BY po_id, line_index ASC')),
+          lhOrD1('auditHeaders', () => queryD1('SELECT audit_id AS id, store_id AS storeId, store_code AS storeCode, audit_date AS date, audit_timestamp AS timestamp, status FROM fact_audit_headers ORDER BY audit_date DESC, audit_timestamp DESC')),
+          lhOrD1('auditCounts', () => queryD1('SELECT audit_id, ingredient_id, count_quantity FROM fact_audit_counts')),
+          lhOrD1('cookUnitPay', () => queryD1('SELECT product_name, pay_rate FROM dim_cook_unit_pay').catch(() => [])),
+          fetchLh(token, warehouseId, 'dimProduct').then(coerceLhRows).catch(() => []),
+        ])
 
         const CANONICAL_UI_STORE_NAMES = {
           1: 'НОВО КП',
@@ -630,19 +608,22 @@ export function ConfigProvider({ children }) {
       // 2. D1 fact_audit_counts — explicit 0 counts ARE written (zero = counted,
       // nothing left); absence of a row = not counted (NULL semantics).
       const mergedCounts = existing ? { ...existing.counts, ...counts } : counts
-      queryD1(`DELETE FROM fact_audit_counts WHERE audit_id = ?`, [auditId]).catch(console.error)
-      Object.entries(mergedCounts).forEach(([ingId, qty]) => {
-        if (Number.isFinite(Number(qty))) {
-          const ing = config.ingredients.find(i => String(i.id) === String(ingId))
-          queryD1(
-            `INSERT INTO fact_audit_counts (audit_id, store_id, audit_date, ingredient_id, ingredient_name, count_quantity) VALUES (?, ?, ?, ?, ?, ?)`,
-            [auditId, storeId, date, Number(ingId), ing?.name || `Item #${ingId}`, Number(qty)]
-          ).catch(console.error)
-        }
-      })
+      queryD1(`DELETE FROM fact_audit_counts WHERE audit_id = ?`, [auditId])
+        .then(() => Promise.all(
+          Object.entries(mergedCounts)
+            .filter(([, qty]) => Number.isFinite(Number(qty)))
+            .map(([ingId, qty]) => {
+              const ing = config.ingredients.find(i => String(i.id) === String(ingId))
+              return queryD1(
+                `INSERT INTO fact_audit_counts (audit_id, store_id, audit_date, ingredient_id, ingredient_name, count_quantity) VALUES (?, ?, ?, ?, ?, ?)`,
+                [auditId, storeId, date, Number(ingId), ing?.name || `Item #${ingId}`, Number(qty)]
+              )
+            })
+        ))
+        .catch(console.error)
 
       // 2b. Lakehouse push (spec §3): idempotent MERGE + counts replace
-      lhPush(settings, [
+      lhPush(settingsRef.current, [
         LH_PUSH.auditHeader({ auditId, storeId, storeCode, date, ts }),
         ...LH_PUSH.auditCountsReplace(auditId, storeId, date, Object.entries(mergedCounts).map(([ingId, qty]) => ({
           ingredientId: Number(ingId),
@@ -672,7 +653,7 @@ export function ConfigProvider({ children }) {
     queryD1(`DELETE FROM fact_audit_headers WHERE audit_id = ?`, [id]).catch(console.error)
     queryD1(`DELETE FROM fact_audit_counts WHERE audit_id = ?`, [id]).catch(console.error)
     queryD1(`DELETE FROM audits WHERE id = ?`, [id]).catch(console.error)
-    lhPush(settings, [LH_PUSH.del('fact_audit_headers', `audit_id = '${id}'`), LH_PUSH.del('fact_audit_counts', `audit_id = '${id}'`)])
+    lhPush(settingsRef.current, [LH_PUSH.del('fact_audit_headers', `audit_id = '${esc(id)}'`), LH_PUSH.del('fact_audit_counts', `audit_id = '${esc(id)}'`)])
     setDataState(prev => ({ ...prev, audits: prev.audits.filter(a => a.id !== id) }))
   }, [])
 
@@ -681,20 +662,22 @@ export function ConfigProvider({ children }) {
       const audit = prev.audits.find(a => a.id === id)
       if (!audit) return prev
 
-      queryD1(`DELETE FROM fact_audit_counts WHERE audit_id = ?`, [id]).catch(console.error)
-      Object.entries(counts).forEach(([ingId, qty]) => {
-        // Explicit 0 counts ARE written (zero = counted, nothing left).
-        if (Number.isFinite(Number(qty))) {
-          const ing = config.ingredients.find(i => String(i.id) === String(ingId))
-          queryD1(
-            `INSERT INTO fact_audit_counts (audit_id, store_id, audit_date, ingredient_id, ingredient_name, count_quantity) VALUES (?, ?, ?, ?, ?, ?)`,
-            [id, audit.storeId, audit.date, Number(ingId), ing?.name || `Item #${ingId}`, Number(qty)]
-          ).catch(console.error)
-        }
-      })
+      queryD1(`DELETE FROM fact_audit_counts WHERE audit_id = ?`, [id])
+        .then(() => Promise.all(
+          Object.entries(counts)
+            .filter(([, qty]) => Number.isFinite(Number(qty)))
+            .map(([ingId, qty]) => {
+              const ing = config.ingredients.find(i => String(i.id) === String(ingId))
+              return queryD1(
+                `INSERT INTO fact_audit_counts (audit_id, store_id, audit_date, ingredient_id, ingredient_name, count_quantity) VALUES (?, ?, ?, ?, ?, ?)`,
+                [id, audit.storeId, audit.date, Number(ingId), ing?.name || `Item #${ingId}`, Number(qty)]
+              )
+            })
+        ))
+        .catch(console.error)
 
       queryD1(`UPDATE audits SET counts = ? WHERE id = ?`, [JSON.stringify(counts), id]).catch(console.error)
-      lhPush(settings, LH_PUSH.auditCountsReplace(id, audit.storeId, audit.date, Object.entries(counts).map(([ingId, qty]) => ({
+      lhPush(settingsRef.current, LH_PUSH.auditCountsReplace(id, audit.storeId, audit.date, Object.entries(counts).map(([ingId, qty]) => ({
         ingredientId: Number(ingId),
         name: config.ingredients.find(i => String(i.id) === String(ingId))?.name || `Item #${ingId}`,
         qty: Number(qty),
@@ -715,7 +698,7 @@ export function ConfigProvider({ children }) {
       `INSERT INTO fact_inventory_transactions (transaction_id, store_id, store_code, transaction_date, transaction_timestamp, transaction_type, ingredient_id, ingredient_name, quantity, po_id, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [newTx.id, storeId, storeCode, newTx.date, newTx.timestamp, newTx.type, newTx.ingredientId, newTx.ingredientName || '', newTx.quantity, newTx.poId || null, newTx.reason || null]
     ).catch(console.error)
-    lhPush(settings, [LH_PUSH.tx({ id: newTx.id, storeId, storeCode, date: newTx.date, ts: newTx.timestamp, type: newTx.type, ingredientId: newTx.ingredientId, ingredientName: newTx.ingredientName || '', qty: newTx.quantity, poId: newTx.poId, reason: newTx.reason })])
+    lhPush(settingsRef.current, [LH_PUSH.tx({ id: newTx.id, storeId, storeCode, date: newTx.date, ts: newTx.timestamp, type: newTx.type, ingredientId: newTx.ingredientId, ingredientName: newTx.ingredientName || '', qty: newTx.quantity, poId: newTx.poId, reason: newTx.reason })])
 
     queryD1(
       `INSERT INTO transactions (id, store, date, type, ingredientId, quantity, poId, reason, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, 
@@ -731,7 +714,7 @@ export function ConfigProvider({ children }) {
       toDelete.forEach(d => {
         queryD1(`DELETE FROM fact_inventory_transactions WHERE transaction_id = ?`, [d.id]).catch(console.error)
         queryD1(`DELETE FROM transactions WHERE id = ?`, [d.id]).catch(console.error)
-        lhPush(settings, [LH_PUSH.del('fact_inventory_transactions', `transaction_id = '${d.id}'`)])
+        lhPush(settingsRef.current, [LH_PUSH.del('fact_inventory_transactions', `transaction_id = '${esc(d.id)}'`)])
       })
       return { ...prev, transactions: prev.transactions.filter(t => t.poId !== poId || t.type !== 'production') }
     })
@@ -743,7 +726,7 @@ export function ConfigProvider({ children }) {
       toDelete.forEach(d => {
         queryD1(`DELETE FROM fact_inventory_transactions WHERE transaction_id = ?`, [d.id]).catch(console.error)
         queryD1(`DELETE FROM transactions WHERE id = ?`, [d.id]).catch(console.error)
-        lhPush(settings, [LH_PUSH.del('fact_inventory_transactions', `transaction_id = '${d.id}'`)])
+        lhPush(settingsRef.current, [LH_PUSH.del('fact_inventory_transactions', `transaction_id = '${esc(d.id)}'`)])
       })
       
       newTransactions.forEach(tx => {
@@ -753,7 +736,7 @@ export function ConfigProvider({ children }) {
           `INSERT INTO fact_inventory_transactions (transaction_id, store_id, store_code, transaction_date, transaction_timestamp, transaction_type, ingredient_id, ingredient_name, quantity, po_id, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [tx.id, storeId, storeCode, tx.date, tx.timestamp, tx.type, tx.ingredientId, tx.ingredientName || '', tx.quantity, tx.poId || null, tx.reason || null]
         ).catch(console.error)
-        lhPush(settings, [LH_PUSH.tx({ id: tx.id, storeId, storeCode, date: tx.date, ts: tx.timestamp, type: tx.type, ingredientId: tx.ingredientId, ingredientName: tx.ingredientName || '', qty: tx.quantity, poId: tx.poId, reason: tx.reason })])
+        lhPush(settingsRef.current, [LH_PUSH.tx({ id: tx.id, storeId, storeCode, date: tx.date, ts: tx.timestamp, type: tx.type, ingredientId: tx.ingredientId, ingredientName: tx.ingredientName || '', qty: tx.quantity, poId: tx.poId, reason: tx.reason })])
 
         queryD1(
           `INSERT INTO transactions (id, store, date, type, ingredientId, quantity, poId, reason, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, 
@@ -780,7 +763,7 @@ export function ConfigProvider({ children }) {
       toDelete.forEach(d => {
         queryD1(`DELETE FROM fact_inventory_transactions WHERE transaction_id = ?`, [d.id]).catch(console.error)
         queryD1(`DELETE FROM transactions WHERE id = ?`, [d.id]).catch(console.error)
-        lhPush(settings, [LH_PUSH.del('fact_inventory_transactions', `transaction_id = '${d.id}'`)])
+        lhPush(settingsRef.current, [LH_PUSH.del('fact_inventory_transactions', `transaction_id = '${esc(d.id)}'`)])
       })
       
       return { ...prev, transactions: prev.transactions.filter(t => t.id !== id && !isPairedLeg(t)) }
@@ -817,10 +800,20 @@ export function ConfigProvider({ children }) {
     ).catch(console.error)
 
     // 1b. Lakehouse push (spec §3)
-    lhPush(settings, [
+    const lhPoStmts = [
       LH_PUSH.po({ poId: po.id, orderType, storeId, storeCode, fromStoreId, toStoreId, status: po.status || 'draft', receivedDate: po.receivedDate || (po.receivedAt ? po.receivedAt.split('T')[0] : null), receivedAt: po.receivedAt, createdDate: po.createdDate, sentDate: po.sentDate }),
       ...LH_PUSH.poLinesReplace(po.id, buildPoLines(po, config.ingredients)),
-    ])
+    ]
+    if (!isTransfer && po.status === 'received') {
+      const recDate = po.receivedDate || new Date().toISOString().slice(0, 10)
+      ;(po.lines || []).forEach(line => {
+        const uCost = line.unitCost != null ? Number(line.unitCost) : null
+        if (line.ingredientId != null && uCost > 0) {
+          lhPoStmts.push(LH_PUSH.upd('dim_ingredients', `last_purchase_cost = ${uCost}, last_purchase_date = '${esc(recDate)}'`, `ingredient_id = ${Number(line.ingredientId)}`))
+        }
+      })
+    }
+    lhPush(settingsRef.current, lhPoStmts)
 
     // 2. D1 fact_purchase_order_lines (await DELETE before INSERT to avoid HTTP race)
     queryD1(`DELETE FROM fact_purchase_order_lines WHERE po_id = ?`, [po.id]).then(() => {
@@ -884,13 +877,16 @@ export function ConfigProvider({ children }) {
       ]
     ).catch(console.error)
 
-    setDataState(prev => ({
-      ...prev,
-      purchaseOrders: prev.purchaseOrders.some(p => p.id === po.id)
-        ? prev.purchaseOrders.map(p => p.id === po.id ? po : p)
-        : [po, ...prev.purchaseOrders],
-      _nextPoId: prev._nextPoId + 1
-    }))
+    setDataState(prev => {
+      const exists = prev.purchaseOrders.some(p => p.id === po.id)
+      return {
+        ...prev,
+        purchaseOrders: exists
+          ? prev.purchaseOrders.map(p => p.id === po.id ? po : p)
+          : [po, ...prev.purchaseOrders],
+        _nextPoId: exists ? prev._nextPoId : prev._nextPoId + 1,
+      }
+    })
   }, [config.ingredients, resolveStoreId, resolveStoreCode])
 
   const updatePurchaseOrder = useCallback((id, changes, logMsg) => {
@@ -932,10 +928,20 @@ export function ConfigProvider({ children }) {
       ).catch(console.error)
 
       // 1b. Lakehouse push (spec §3)
-      lhPush(settings, [
+      const lhPoUpdStmts = [
         LH_PUSH.po({ poId: id, orderType, storeId, storeCode, fromStoreId, toStoreId, status: updatedPo.status, receivedDate: updatedPo.receivedDate || (updatedPo.receivedAt ? updatedPo.receivedAt.split('T')[0] : null), receivedAt: updatedPo.receivedAt, createdDate: updatedPo.createdDate, sentDate: updatedPo.sentDate }),
         ...(changes.lines || changes.customLines ? LH_PUSH.poLinesReplace(id, buildPoLines(updatedPo, config.ingredients)) : []),
-      ])
+      ]
+      if (!isTransfer && (updatedPo.status === 'received' || updatedPo.status === 'partially_received')) {
+        const recDate = updatedPo.receivedDate || new Date().toISOString().slice(0, 10)
+        ;(updatedPo.lines || []).forEach(line => {
+          const uCost = line.unitCost != null ? Number(line.unitCost) : null
+          if (line.ingredientId != null && uCost > 0) {
+            lhPoUpdStmts.push(LH_PUSH.upd('dim_ingredients', `last_purchase_cost = ${uCost}, last_purchase_date = '${esc(recDate)}'`, `ingredient_id = ${Number(line.ingredientId)}`))
+          }
+        })
+      }
+      lhPush(settingsRef.current, lhPoUpdStmts)
 
       // 2. If lines or customLines changed, update fact_purchase_order_lines (await DELETE before INSERT)
       if (changes.lines || changes.customLines) {
@@ -993,7 +999,7 @@ export function ConfigProvider({ children }) {
       let newTxns = prev.transactions
       let nextTxId = prev._nextTxId
 
-      if (po.status === 'received' || updatedPo.status === 'received') {
+      if (po.status === 'received' || po.status === 'partially_received' || updatedPo.status === 'received' || updatedPo.status === 'partially_received') {
         const wasTransfer = po.fromLocation && po.toLocation
         if (wasTransfer || isTransfer) {
           const delFactTx = queryD1(`DELETE FROM fact_inventory_transactions WHERE po_id = ?`, [id])
@@ -1005,7 +1011,7 @@ export function ConfigProvider({ children }) {
 
           if (isTransfer) {
             updatedPo.lines.forEach(l => {
-              const qty = l.received ?? l.ordered
+              const qty = updatedPo.status === 'partially_received' ? (Number(l.received) || 0) : (l.received ?? l.ordered)
               if (qty > 0) {
                 const tx1Id = `T-${String(nextTxId++).padStart(3, '0')}`
                 const tx2Id = `T-${String(nextTxId++).padStart(3, '0')}`
@@ -1045,7 +1051,7 @@ export function ConfigProvider({ children }) {
             })
           }).catch(console.error)
 
-          lhPush(settings, lhTxStmts)
+          lhPush(settingsRef.current, lhTxStmts)
         }
       }
 
@@ -1064,7 +1070,7 @@ export function ConfigProvider({ children }) {
     queryD1(`DELETE FROM fact_inventory_transactions WHERE po_id = ?`, [id]).catch(console.error)
     queryD1(`DELETE FROM purchase_orders WHERE id = ?`, [id]).catch(console.error)
     queryD1(`DELETE FROM transactions WHERE poId = ?`, [id]).catch(console.error)
-    lhPush(settings, [LH_PUSH.del('fact_purchase_orders', `po_id = '${id}'`), LH_PUSH.del('fact_purchase_order_lines', `po_id = '${id}'`), LH_PUSH.del('fact_inventory_transactions', `po_id = '${id}'`)])
+    lhPush(settingsRef.current, [LH_PUSH.del('fact_purchase_orders', `po_id = '${esc(id)}'`), LH_PUSH.del('fact_purchase_order_lines', `po_id = '${esc(id)}'`), LH_PUSH.del('fact_inventory_transactions', `po_id = '${esc(id)}'`)])
     
     setDataState(prev => ({
       ...prev,
@@ -1078,9 +1084,9 @@ export function ConfigProvider({ children }) {
     queryD1(`UPDATE purchase_orders SET receivedAt = ? WHERE id = ?`, [receivedAt, id]).catch(console.error)
     queryD1(`UPDATE fact_inventory_transactions SET transaction_date = ?, transaction_timestamp = ? WHERE po_id = ?`, [receivedDate, receivedAt, id]).catch(console.error)
     queryD1(`UPDATE transactions SET date = ? WHERE poId = ?`, [receivedDate, id]).catch(console.error)
-    lhPush(settings, [
-      LH_PUSH.upd('fact_purchase_orders', `received_date = '${esc(receivedDate)}', received_at = '${esc(receivedAt)}'`, `po_id = '${id}'`),
-      LH_PUSH.upd('fact_inventory_transactions', `transaction_date = '${esc(receivedDate)}', transaction_timestamp = '${esc(receivedAt)}'`, `po_id = '${id}'`),
+    lhPush(settingsRef.current, [
+      LH_PUSH.upd('fact_purchase_orders', `received_date = '${esc(receivedDate)}', received_at = '${esc(receivedAt)}'`, `po_id = '${esc(id)}'`),
+      LH_PUSH.upd('fact_inventory_transactions', `transaction_date = '${esc(receivedDate)}', transaction_timestamp = '${esc(receivedAt)}'`, `po_id = '${esc(id)}'`),
     ])
     
     setDataState(prev => ({
@@ -1099,7 +1105,7 @@ export function ConfigProvider({ children }) {
     queryD1(`UPDATE purchase_orders SET status = 'sent', receivedAt = NULL WHERE id = ?`, [id]).catch(console.error)
     queryD1(`DELETE FROM fact_inventory_transactions WHERE po_id = ?`, [id]).catch(console.error)
     queryD1(`DELETE FROM transactions WHERE poId = ?`, [id]).catch(console.error)
-    lhPush(settings, [LH_PUSH.upd('fact_purchase_orders', `status = 'sent', received_date = NULL, received_at = NULL`, `po_id = '${id}'`), LH_PUSH.del('fact_inventory_transactions', `po_id = '${id}'`)])
+    lhPush(settingsRef.current, [LH_PUSH.upd('fact_purchase_orders', `status = 'sent', received_date = NULL, received_at = NULL`, `po_id = '${esc(id)}'`), LH_PUSH.del('fact_inventory_transactions', `po_id = '${esc(id)}'`)])
     
     setDataState(prev => ({
       ...prev,
@@ -1152,13 +1158,16 @@ export function ConfigProvider({ children }) {
             lhPush(curSettings, LH_PUSH.recipeReplace(product, entries, dimMatch?.productId ?? null))
 
             // D1 persistence: dual-write production recipes to fact_recipe_ingredients
-            queryD1('DELETE FROM fact_recipe_ingredients WHERE recipe_product_name = ? AND recipe_type = ?', [product, 'production']).catch(console.error)
-            entries.forEach(e => {
-              queryD1(
-                'INSERT OR REPLACE INTO fact_recipe_ingredients (recipe_product_name, ingredient_id, ingredient_name, amount_per_serving, recipe_type) VALUES (?, ?, ?, ?, ?)',
-                [product, e.id, e.name, e.amt, 'production']
-              ).catch(console.error)
-            })
+            queryD1('DELETE FROM fact_recipe_ingredients WHERE recipe_product_name = ? AND recipe_type = ?', [product, 'production'])
+              .then(() => Promise.all(
+                entries.map(e =>
+                  queryD1(
+                    'INSERT OR REPLACE INTO fact_recipe_ingredients (recipe_product_name, ingredient_id, ingredient_name, amount_per_serving, recipe_type) VALUES (?, ?, ?, ?, ?)',
+                    [product, e.id, e.name, e.amt, 'production']
+                  )
+                )
+              ))
+              .catch(console.error)
           }
         }
         const nextProducts = new Set(Object.keys(next.recipes))
@@ -1178,7 +1187,10 @@ export function ConfigProvider({ children }) {
             const dimMatch = (next.dimProducts || []).find(p => p.productRu === ing.name)
               || (next.dimProducts || []).find(p => normNameKey(p.productRu) === normNameKey(ing.name) && p.isActive)
             const resolvedProductId = ing.productId ?? dimMatch?.productId ?? null
-            const resolvedItemClass = ing.itemClass || (['mochi', 'pancakes', 'corndogs'].includes(ing.productType) ? 'finished' : (ing.warehouseOnly ? 'whs_only' : null))
+            const isFinishedOrInter = ing.itemClass === 'finished' || ing.itemClass === 'intermediate' || ['mochi', 'pancakes', 'corndogs'].includes(ing.productType)
+            const resolvedItemClass = isFinishedOrInter
+              ? (ing.itemClass || 'finished')
+              : (ing.warehouseOnly ? 'whs_only' : 'store_only')
             const enrichedIng = { ...ing, productId: resolvedProductId, itemClass: resolvedItemClass }
 
             // Write legacy `ingredients` FIRST (trigger fires), then upsert `dim_ingredients`
@@ -1287,11 +1299,11 @@ export function ConfigProvider({ children }) {
       if (!isNaN(numRate) && numRate >= 0) {
         nextUnitPay[productName] = numRate
         queryD1("INSERT OR REPLACE INTO dim_cook_unit_pay (product_name, pay_rate) VALUES (?, ?)", [productName, numRate]).catch(console.error)
-        lhPush(settings, [LH_PUSH.cookPay(productName, numRate)])
+        lhPush(settingsRef.current, [LH_PUSH.cookPay(productName, numRate)])
       } else {
         delete nextUnitPay[productName]
         queryD1("DELETE FROM dim_cook_unit_pay WHERE product_name = ?", [productName]).catch(console.error)
-        lhPush(settings, [LH_PUSH.cookPay(productName, null)])
+        lhPush(settingsRef.current, [LH_PUSH.cookPay(productName, null)])
       }
       saveToStorage(COOK_UNIT_PAY_KEY, nextUnitPay)
       queryD1("INSERT OR REPLACE INTO settings (key, value) VALUES ('cook_unit_pay', ?)", [JSON.stringify(nextUnitPay)]).catch(console.error)
@@ -1316,16 +1328,24 @@ export function ConfigProvider({ children }) {
 
   const updateSupplier = useCallback((id, name) => {
     queryD1(`UPDATE suppliers SET name = ? WHERE id = ?`, [name, id]).catch(console.error)
-    setConfigState(prev => ({ ...prev, suppliers: (prev.suppliers ?? []).map(s => s.id === id ? { ...s, name } : s) }))
+    queryD1(`UPDATE dim_ingredients SET supplier_name = ? WHERE supplier_id = ?`, [name, id]).catch(console.error)
+    lhPush(settingsRef.current, [LH_PUSH.upd('dim_ingredients', `supplier_name = '${esc(name)}'`, `supplier_id = ${Number(id)}`)])
+    setConfigState(prev => ({
+      ...prev,
+      suppliers: (prev.suppliers ?? []).map(s => s.id === id ? { ...s, name } : s),
+      ingredients: prev.ingredients.map(i => i.supplierId === id ? { ...i, supplierName: name } : i),
+    }))
   }, [])
 
   const deleteSupplier = useCallback((id) => {
     queryD1(`DELETE FROM suppliers WHERE id = ?`, [id]).catch(console.error)
     queryD1(`UPDATE ingredients SET supplierId = NULL WHERE supplierId = ?`, [id]).catch(console.error)
+    queryD1(`UPDATE dim_ingredients SET supplier_id = NULL, supplier_name = NULL WHERE supplier_id = ?`, [id]).catch(console.error)
+    lhPush(settingsRef.current, [LH_PUSH.upd('dim_ingredients', `supplier_id = NULL, supplier_name = NULL`, `supplier_id = ${Number(id)}`)])
     setConfigState(prev => ({
       ...prev,
       suppliers: (prev.suppliers ?? []).filter(s => s.id !== id),
-      ingredients: prev.ingredients.map(i => i.supplierId === id ? { ...i, supplierId: null } : i),
+      ingredients: prev.ingredients.map(i => i.supplierId === id ? { ...i, supplierId: null, supplierName: null } : i),
     }))
   }, [])
   

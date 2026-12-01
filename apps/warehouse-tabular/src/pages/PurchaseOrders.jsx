@@ -10,7 +10,7 @@ import OzonMatcher from '../components/PurchaseOrders/OzonMatcher'
 pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`
 
 
-const TODAY = new Date().toISOString().slice(0, 10)
+const todayStr = () => new Date().toLocaleDateString('en-CA')
 
 const STATUS_STYLE = {
   draft:    'bg-gray-100 text-gray-600',
@@ -202,7 +202,7 @@ function exportPO(po, config) {
   }
   pages.push(currentPage);
 
-  const ruDate = formatRussianDate(po.createdDate || TODAY)
+  const ruDate = formatRussianDate(po.createdDate || todayStr())
 
   const pagesHtml = pages.map((page, i) => `
     <div class="page" ${i < pages.length - 1 ? 'style="page-break-after: always;"' : ''}>
@@ -375,12 +375,12 @@ export default function PurchaseOrders({ initialCreate }) {
   const [storeFilter, setStoreFilter] = useState('all')
   const [search,      setSearch]      = useState('')
   const [receiveId,   setReceiveId]   = useState(null)
-  const [receiveDate, setReceiveDate] = useState(TODAY)
+  const [receiveDate, setReceiveDate] = useState(() => todayStr())
   const [receiveTime, setReceiveTime] = useState(() => new Date().toTimeString().slice(0, 5))
   const [receiveQtys, setReceiveQtys] = useState({})
   const [receiveCosts,setReceiveCosts]= useState({})
   const [editDateId,  setEditDateId]  = useState(null)
-  const [editDateVal, setEditDateVal] = useState(TODAY)
+  const [editDateVal, setEditDateVal] = useState(() => todayStr())
   const [editDateTime,setEditDateTime]= useState('00:00')
   const [ozonData,    setOzonData]    = useState(null)
 
@@ -420,7 +420,7 @@ export default function PurchaseOrders({ initialCreate }) {
       qtys[c.id] = String(Math.max(0, c.ordered - (c.received || 0)))
       costs[c.id] = c.unitCost != null && Number(c.unitCost) > 0 ? String(c.unitCost) : ''
     })
-    setReceiveId(po.id); setReceiveDate(TODAY); setReceiveTime(new Date().toTimeString().slice(0, 5)); setReceiveQtys(qtys); setReceiveCosts(costs)
+    setReceiveId(po.id); setReceiveDate(todayStr()); setReceiveTime(new Date().toTimeString().slice(0, 5)); setReceiveQtys(qtys); setReceiveCosts(costs)
     setExpanded(po.id); setConfirm(null)
   }
 
@@ -451,7 +451,7 @@ export default function PurchaseOrders({ initialCreate }) {
       const uCost = receiveCosts[l.ingredientId] !== undefined && receiveCosts[l.ingredientId] !== ''
         ? Math.round(Number(receiveCosts[l.ingredientId]) * 100) / 100
         : (Number(l.unitCost) || 0)
-      const totalCost = Math.round(uCost * (newReceived || l.ordered || 0) * 100) / 100
+      const totalCost = Math.round(uCost * newReceived * 100) / 100
       return { ...l, received: newReceived, unitCost: uCost, totalCost, costCategory: 'cogs' }
     })
     const updatedCustomLines = po.customLines?.map(c => {
@@ -460,7 +460,7 @@ export default function PurchaseOrders({ initialCreate }) {
       const uCost = receiveCosts[c.id] !== undefined && receiveCosts[c.id] !== ''
         ? Math.round(Number(receiveCosts[c.id]) * 100) / 100
         : (Number(c.unitCost) || 0)
-      const totalCost = Math.round(uCost * (newReceived || c.ordered || 0) * 100) / 100
+      const totalCost = Math.round(uCost * newReceived * 100) / 100
       return { 
         ...c, 
         received: newReceived, 
@@ -484,7 +484,7 @@ export default function PurchaseOrders({ initialCreate }) {
     e.stopPropagation()
     const [date, time] = (po.receivedAt ?? `${po.receivedDate}T00:00:00`).split('T')
     setEditDateId(po.id)
-    setEditDateVal(date ?? po.receivedDate ?? TODAY)
+    setEditDateVal(date ?? po.receivedDate ?? todayStr())
     setEditDateTime((time ?? '00:00').slice(0, 5))
     setConfirm(null)
   }
@@ -505,7 +505,7 @@ export default function PurchaseOrders({ initialCreate }) {
 
   const requestConfirm = (poId, action, e) => {
     e.stopPropagation()
-    setConfirm(prev => (prev?.poId === poId && prev?.action === action) ? null : { poId, action, date: TODAY })
+    setConfirm(prev => (prev?.poId === poId && prev?.action === action) ? null : { poId, action, date: todayStr() })
   }
 
   const doConfirm = () => {
@@ -719,18 +719,24 @@ export default function PurchaseOrders({ initialCreate }) {
             const po = pos.find(p => p.id === poId)
             if (po) {
               const qtys = {}
+              const costs = {}
               po.lines.filter(l => l.ordered > 0).forEach(l => { 
                 qtys[l.ingredientId] = String(receiveQtys[l.ingredientId] || 0)
                 if (priceUpdates[l.ingredientId]) {
-                  l.unitCost = priceUpdates[l.ingredientId]
-                  l.totalCost = Math.round(l.unitCost * (Number(l.received || l.ordered) || 0) * 100) / 100
+                  costs[l.ingredientId] = String(priceUpdates[l.ingredientId])
+                } else if (l.unitCost) {
+                  costs[l.ingredientId] = String(l.unitCost)
                 }
               })
-              po.customLines?.filter(c => c.ordered > 0).forEach(c => { qtys[c.id] = String(receiveQtys[c.id] || 0) })
+              po.customLines?.filter(c => c.ordered > 0).forEach(c => {
+                qtys[c.id] = String(receiveQtys[c.id] || 0)
+                if (c.unitCost) costs[c.id] = String(c.unitCost)
+              })
               setReceiveId(po.id)
-              setReceiveDate(TODAY)
+              setReceiveDate(todayStr())
               setReceiveTime(new Date().toTimeString().slice(0, 5))
               setReceiveQtys(qtys)
+              setReceiveCosts(costs)
               setExpanded(po.id)
               setConfirm(null)
             }

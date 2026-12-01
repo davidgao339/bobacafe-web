@@ -299,7 +299,9 @@ export function ConfigProvider({ children }) {
           : await Promise.all([
               queryD1('SELECT * FROM dim_stores ORDER BY store_id ASC'),
               queryD1('SELECT * FROM dim_store_aliases'),
-              queryD1('SELECT ingredient_id AS id, ingredient_name AS name, unit, product_type AS productType, supplier_id AS supplierId, supplier_name AS supplierName, is_warehouse_only AS warehouseOnly, is_hidden AS hidden, cost_per_unit AS costPerUnit, last_purchase_cost AS lastPurchaseCost, wac_cost_30d AS wacCost30d FROM dim_ingredients'),
+              fetchLh(settings?.token || '', settings?.warehouseId || '', 'ingredients').then(coerceLhRows).catch(() =>
+                queryD1('SELECT ingredient_id AS id, ingredient_name AS name, unit, product_type AS productType, supplier_id AS supplierId, supplier_name AS supplierName, is_warehouse_only AS warehouseOnly, is_hidden AS hidden, cost_per_unit AS costPerUnit, last_purchase_cost AS lastPurchaseCost, wac_cost_30d AS wacCost30d FROM dim_ingredients')
+              ),
               loadRecipesWithFallback('recipes', 'production'),
               loadRecipesWithFallback('recipesRetail', 'retail'),
               queryD1('SELECT * FROM suppliers'),
