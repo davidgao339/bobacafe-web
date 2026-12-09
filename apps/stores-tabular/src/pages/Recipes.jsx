@@ -1189,7 +1189,7 @@ function RecipesTab() {
 
 export default function Recipes() {
   const [tab, setTab] = useState('ingredients')
-  const { exportConfig, importConfig, refreshRecipes } = useConfig()
+  const { exportConfig, importConfig, refreshRecipes, savingRecipes } = useConfig()
   const { t } = useLanguage()
   const importRef = useRef()
   const [importError, setImportError] = useState(null)
@@ -1230,11 +1230,11 @@ export default function Recipes() {
         </div>
         <button
           onClick={handleRecalc}
-          disabled={recalcing}
+          disabled={recalcing || savingRecipes}
           className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100 transition-colors disabled:opacity-50"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${recalcing ? 'animate-spin' : ''}`} />
-          {recalcOk ? t('recipes.recalcOk') : t('recipes.recalc')}
+          <RefreshCw className={`w-3.5 h-3.5 ${(recalcing || savingRecipes) ? 'animate-spin' : ''}`} />
+          {savingRecipes ? 'Saving…' : recalcOk ? t('recipes.recalcOk') : t('recipes.recalc')}
         </button>
       </div>
 

@@ -63,11 +63,11 @@ function coerceLhRows(rows) {
 // rows are never resurrected by the sync (it never prunes), so a failed LH
 // delete must be retried by the user.
 function lhPush(settings, sqls) {
-  if (!sqls?.length) return
+  if (!sqls?.length) return Promise.resolve()
   const token = settings?.token || ''
   const warehouseId = settings?.warehouseId || ''
   const run = () => sqls.reduce((p, s) => p.then(() => runDatabricksSql(token, warehouseId, s)), Promise.resolve())
-  run().catch(err => {
+  return run().catch(err => {
     console.error('LH push failed:', err)
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('d1-sync-error', {
@@ -1190,7 +1190,19 @@ export function ConfigProvider({ children }) {
   }, [])
   
   // ─── Config mutations ───────────────────────────────────────────────────────
-  
+  const pendingRecipeWritesRef = useRef(new Set())
+  const [savingRecipes, setSavingRecipes] = useState(false)
+
+  const trackRecipeWrite = useCallback((promise) => {
+    if (!promise) return
+    pendingRecipeWritesRef.current.add(promise)
+    setSavingRecipes(true)
+    Promise.resolve(promise).finally(() => {
+      pendingRecipeWritesRef.current.delete(promise)
+      if (pendingRecipeWritesRef.current.size === 0) setSavingRecipes(false)
+    })
+  }, [])
+
   const setConfig = useCallback((updater) => {
     const curSettings = settingsRef.current || settings
     setConfigState(prev => {
@@ -1215,23 +1227,26 @@ export function ConfigProvider({ children }) {
             const dimHitNorm = dimHit ? null : (next.dimProducts || []).find(p => normNameKey(p.productRu) === normNameKey(product) && p.isActive)
             const dimMatch = dimHit || dimHitNorm || null
             const entries = Object.entries(mapping).map(([ingId, amt]) => ({ id: Number(ingId), name: next.ingredients?.find(i => String(i.id) === String(ingId))?.name || `Item #${ingId}`, amt: Number(amt) }))
-            lhPush(curSettings, LH_PUSH.recipeReplace(product, entries, dimMatch?.productId ?? null))
+            trackRecipeWrite(lhPush(curSettings, LH_PUSH.recipeReplace(product, entries, dimMatch?.productId ?? null)))
 
-            // D1 persistence: dual-write production recipes to fact_recipe_ingredients
-            queryD1('DELETE FROM fact_recipe_ingredients WHERE recipe_product_name = ? AND recipe_type = ?', [product, 'production']).catch(console.error)
-            entries.forEach(e => {
-              queryD1(
-                'INSERT OR REPLACE INTO fact_recipe_ingredients (recipe_product_name, ingredient_id, ingredient_name, amount_per_serving, recipe_type) VALUES (?, ?, ?, ?, ?)',
-                [product, e.id, e.name, e.amt, 'production']
-              ).catch(console.error)
-            })
+            // D1 persistence: dual-write production recipes sequentially (DELETE then INSERTs)
+            trackRecipeWrite(
+              queryD1('DELETE FROM fact_recipe_ingredients WHERE recipe_product_name = ? AND recipe_type = ?', [product, 'production'])
+                .then(() => Promise.all(entries.map(e =>
+                  queryD1(
+                    'INSERT OR REPLACE INTO fact_recipe_ingredients (recipe_product_name, ingredient_id, ingredient_name, amount_per_serving, recipe_type) VALUES (?, ?, ?, ?, ?)',
+                    [product, e.id, e.name, e.amt, 'production']
+                  )
+                )))
+                .catch(console.error)
+            )
           }
         }
         const nextProducts = new Set(Object.keys(next.recipes))
         for (const product of Object.keys(prev.recipes)) {
           if (!nextProducts.has(product)) {
-            lhPush(curSettings, [LH_PUSH.del('fact_recipe_ingredients', `recipe_product_name = '${esc(product)}' AND recipe_type = 'production'`)])
-            queryD1('DELETE FROM fact_recipe_ingredients WHERE recipe_product_name = ? AND recipe_type = ?', [product, 'production']).catch(console.error)
+            trackRecipeWrite(lhPush(curSettings, [LH_PUSH.del('fact_recipe_ingredients', `recipe_product_name = '${esc(product)}' AND recipe_type = 'production'`)]))
+            trackRecipeWrite(queryD1('DELETE FROM fact_recipe_ingredients WHERE recipe_product_name = ? AND recipe_type = ?', [product, 'production']).catch(console.error))
           }
         }
       }
@@ -1255,23 +1270,26 @@ export function ConfigProvider({ children }) {
             const dimHitNorm = dimHit ? null : (next.dimProducts || []).find(p => normNameKey(p.productRu) === normNameKey(product) && p.isActive)
             const dimMatch = dimHit || dimHitNorm || null
             const entries = Object.entries(mapping).map(([ingId, amt]) => ({ id: Number(ingId), name: ingName(ingId), amt: Number(amt) }))
-            lhPush(curSettings, LH_PUSH.recipeReplaceRetail(product, entries, dimMatch?.productId ?? null))
+            trackRecipeWrite(lhPush(curSettings, LH_PUSH.recipeReplaceRetail(product, entries, dimMatch?.productId ?? null)))
 
-            // D1 persistence: dual-write retail recipes to fact_recipe_ingredients
-            queryD1('DELETE FROM fact_recipe_ingredients WHERE recipe_product_name = ? AND recipe_type = ?', [product, 'retail']).catch(console.error)
-            entries.forEach(e => {
-              queryD1(
-                'INSERT OR REPLACE INTO fact_recipe_ingredients (recipe_product_name, ingredient_id, ingredient_name, amount_per_serving, recipe_type) VALUES (?, ?, ?, ?, ?)',
-                [product, e.id, e.name, e.amt, 'retail']
-              ).catch(console.error)
-            })
+            // D1 persistence: dual-write retail recipes sequentially (DELETE then INSERTs)
+            trackRecipeWrite(
+              queryD1('DELETE FROM fact_recipe_ingredients WHERE recipe_product_name = ? AND recipe_type = ?', [product, 'retail'])
+                .then(() => Promise.all(entries.map(e =>
+                  queryD1(
+                    'INSERT OR REPLACE INTO fact_recipe_ingredients (recipe_product_name, ingredient_id, ingredient_name, amount_per_serving, recipe_type) VALUES (?, ?, ?, ?, ?)',
+                    [product, e.id, e.name, e.amt, 'retail']
+                  )
+                )))
+                .catch(console.error)
+            )
           }
         }
         const nextRetailProducts = new Set(Object.keys(next.salesRecipes))
         for (const product of Object.keys(prev.salesRecipes)) {
           if (!nextRetailProducts.has(product)) {
-            lhPush(curSettings, [LH_PUSH.del('fact_recipe_ingredients', `recipe_product_name = '${esc(product)}' AND recipe_type = 'retail'`)])
-            queryD1('DELETE FROM fact_recipe_ingredients WHERE recipe_product_name = ? AND recipe_type = ?', [product, 'retail']).catch(console.error)
+            trackRecipeWrite(lhPush(curSettings, [LH_PUSH.del('fact_recipe_ingredients', `recipe_product_name = '${esc(product)}' AND recipe_type = 'retail'`)]))
+            trackRecipeWrite(queryD1('DELETE FROM fact_recipe_ingredients WHERE recipe_product_name = ? AND recipe_type = ?', [product, 'retail']).catch(console.error))
           }
         }
       }
@@ -1305,6 +1323,9 @@ export function ConfigProvider({ children }) {
   }, [])
 
   const refreshRecipes = useCallback(async () => {
+    if (pendingRecipeWritesRef.current.size > 0) {
+      await Promise.allSettled([...pendingRecipeWritesRef.current])
+    }
     const curSettings = settingsRef.current || settings
     const token = curSettings?.token || ''
     const whId = curSettings?.warehouseId || ''
@@ -1650,7 +1671,7 @@ export function ConfigProvider({ children }) {
 
   return (
     <ConfigContext.Provider value={{
-      config, setConfig, refreshRecipes, saveUnitPay,
+      config, setConfig, refreshRecipes, savingRecipes, saveUnitPay,
       data: filteredData, setData,
       // Unscoped dataset: 'All stores' views (e.g. the PO overview) need POs
       // from every store, not just those touching the selected store.

@@ -148,19 +148,35 @@ export const LH_PUSH = {
   upd: (table, set, where) => `UPDATE ${T(table)} SET ${set} WHERE ${where}`,
   // product_id attaches rows to dim_product so recipes survive spelling
   // renames; NULL for products absent from dim (catalog fixed in menu-manager).
-  recipeReplace: (product, entries, productId) => [
-    productId != null
+  recipeReplace: (product, entries, productId) => {
+    const del = productId != null
       ? `DELETE FROM ${T('fact_recipe_ingredients')} WHERE (recipe_product_name = '${esc(product)}' OR product_id = ${Number(productId)}) AND recipe_type = 'production'`
-      : `DELETE FROM ${T('fact_recipe_ingredients')} WHERE recipe_product_name = '${esc(product)}' AND recipe_type = 'production'`,
-    ...entries.map(e => `INSERT INTO ${T('fact_recipe_ingredients')} (recipe_product_name, product_id, ingredient_id, ingredient_name, amount_per_serving, recipe_type) VALUES ('${esc(product)}', ${productId ?? 'NULL'}, ${Number(e.id)}, '${esc(e.name)}', ${Number(e.amt)}, 'production')`),
-  ],
+      : `DELETE FROM ${T('fact_recipe_ingredients')} WHERE recipe_product_name = '${esc(product)}' AND recipe_type = 'production'`
+    if (!entries.length) return [del]
+    const values = entries
+      .map(e => `('${esc(product)}', ${productId ?? 'NULL'}, ${Number(e.id)}, '${esc(e.name)}', ${Number(e.amt)}, 'production')`)
+      .join(', ')
+    return [
+      del,
+      `INSERT INTO ${T('fact_recipe_ingredients')} (recipe_product_name, product_id, ingredient_id, ingredient_name, amount_per_serving, recipe_type) VALUES ${values}`,
+    ]
+  },
   // Retail variant: the stores app authors in-store drink recipes as
   // recipe_type='retail' (sales-based consumption), never 'production' —
   // a store-authored production row would flag the product as WHS-made.
-  recipeReplaceRetail: (product, entries, productId) => [
-    `DELETE FROM ${T('fact_recipe_ingredients')} WHERE recipe_product_name = '${esc(product)}' AND recipe_type = 'retail'`,
-    ...entries.map(e => `INSERT INTO ${T('fact_recipe_ingredients')} (recipe_product_name, product_id, ingredient_id, ingredient_name, amount_per_serving, recipe_type) VALUES ('${esc(product)}', ${productId ?? 'NULL'}, ${Number(e.id)}, '${esc(e.name)}', ${Number(e.amt)}, 'retail')`),
-  ],
+  recipeReplaceRetail: (product, entries, productId) => {
+    const del = productId != null
+      ? `DELETE FROM ${T('fact_recipe_ingredients')} WHERE (recipe_product_name = '${esc(product)}' OR product_id = ${Number(productId)}) AND recipe_type = 'retail'`
+      : `DELETE FROM ${T('fact_recipe_ingredients')} WHERE recipe_product_name = '${esc(product)}' AND recipe_type = 'retail'`
+    if (!entries.length) return [del]
+    const values = entries
+      .map(e => `('${esc(product)}', ${productId ?? 'NULL'}, ${Number(e.id)}, '${esc(e.name)}', ${Number(e.amt)}, 'retail')`)
+      .join(', ')
+    return [
+      del,
+      `INSERT INTO ${T('fact_recipe_ingredients')} (recipe_product_name, product_id, ingredient_id, ingredient_name, amount_per_serving, recipe_type) VALUES ${values}`,
+    ]
+  },
   ingredient: (i) => `MERGE INTO ${T('dim_ingredients')} t USING (SELECT ${i.id} AS ingredient_id, '${esc(i.name)}' AS ingredient_name, '${esc(i.unit)}' AS unit, ${i.productType ? `'${esc(i.productType)}'` : 'NULL'} AS product_type, ${i.supplierId ?? 'NULL'} AS supplier_id, ${i.supplierName ? `'${esc(i.supplierName)}'` : 'NULL'} AS supplier_name, ${i.warehouseOnly ? 'true' : 'false'} AS is_warehouse_only, ${i.hidden ? 'true' : 'false'} AS is_hidden, ${i.costPerUnit ?? 'NULL'} AS cost_per_unit, ${i.itemClass ? `'${esc(i.itemClass)}'` : 'CAST(NULL AS STRING)'} AS item_class, ${i.productId != null ? Number(i.productId) : 'CAST(NULL AS INT)'} AS product_id) s ON t.ingredient_id = s.ingredient_id WHEN MATCHED THEN UPDATE SET ingredient_name = s.ingredient_name, unit = s.unit, product_type = s.product_type, supplier_id = s.supplier_id, supplier_name = s.supplier_name, is_warehouse_only = s.is_warehouse_only, is_hidden = s.is_hidden, cost_per_unit = s.cost_per_unit, item_class = COALESCE(s.item_class, t.item_class), product_id = COALESCE(s.product_id, t.product_id) WHEN NOT MATCHED THEN INSERT (ingredient_id, ingredient_name, unit, product_type, supplier_id, supplier_name, is_warehouse_only, is_hidden, cost_per_unit, item_class, product_id) VALUES (s.ingredient_id, s.ingredient_name, s.unit, s.product_type, s.supplier_id, s.supplier_name, s.is_warehouse_only, s.is_hidden, s.cost_per_unit, s.item_class, s.product_id)`,
   cookPay: (product, rate) => rate == null
     ? `DELETE FROM ${T('dim_cook_unit_pay')} WHERE product_name = '${esc(product)}'`
