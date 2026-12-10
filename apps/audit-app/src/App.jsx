@@ -14,21 +14,46 @@ import {
   deleteAudit
 } from './services/d1';
 import { parseAuditCsv, buildTemplateCsv } from './utils/auditCsv';
+import { PRODUCT_TYPE_MAP, getProductType } from '../../../packages/inventory-shared/utils/productTypes';
 
 const PIN_BARISTA = '1234';
 const PIN_MANAGER = '7530';
 
-const CATEGORY_MAP = {
-  'СИРОПЫ, ТОППИНГИ, ПЮРЕ': { ru: 'Сиропы и топпинги', en: 'Syrups & Toppings', icon: '🍓' },
-  'ПРОИЗВОДСТВО':           { ru: 'Выпечка и кухня',   en: 'Kitchen & Bakery',  icon: '🥐' },
-  'ПОРОШКИ':                { ru: 'Порошки и смеси',   en: 'Powders & Mixes',   icon: '🥄' },
-  'КОНТЕЙНЕРЫ':             { ru: 'Упаковка и стаканы',en: 'Packaging & Cups',  icon: '🥤' },
-  'КУПЕР':                  { ru: 'Молоко и молочка',  en: 'Milk & Dairy',      icon: '🥛' },
-  'КИДАНОВА О.В':           { ru: 'Продукты',          en: 'Fresh Products',    icon: '📦' },
-  'КОФЕ И ЧАЙ':             { ru: 'Кофе и чай',        en: 'Coffee & Tea',      icon: '🍵' },
-  'СКЛАД':                  { ru: 'Складские запасы',  en: 'Warehouse Items',   icon: '🏷️' },
-  'ХОЗ. ТОВАРЫ':            { ru: 'Хозтовары',         en: 'Supplies',          icon: '🧹' },
+const PRODUCT_TYPE_ICONS = {
+  syrup: '🍓',
+  topping: '🧋',
+  coffee: '☕',
+  tea: '🍵',
+  milk: '🥛',
+  cream: '🍦',
+  mochi: '🍡',
+  pancakes: '🧇',
+  corndogs: '🌭',
+  cups_plastic_500: '🥤',
+  cups_plastic_320: '🥤',
+  cups_paper: '☕',
+  sparkling_water: '🫧',
+  powder: '🥄',
+  patoka: '🍯',
+  juice_balls: '🫧',
+  puree: '🥭',
+  cocoa: '🍫',
+  juice: '🧃',
+  sugar: '🧂',
+  lids: '🔘',
+  straws: '🥢',
+  marshmallow: '☁️',
+  cheese_powder: '🧀',
+  other: '📦',
 };
+
+function resolveProductType(ing) {
+  return getProductType({
+    name: ing.ingredient_name,
+    unit: ing.unit,
+    productType: ing.product_type,
+  });
+}
 
 function formatNumber(num) {
   if (num === null || num === undefined || isNaN(num)) return '—';
@@ -479,18 +504,23 @@ export default function App() {
   const categoryList = useMemo(() => {
     const countsPerCat = {};
     ingredients.forEach(i => {
-      const cat = i.supplier_name || 'other';
+      const pt = resolveProductType(i);
+      const cat = pt?.id || 'other';
       countsPerCat[cat] = (countsPerCat[cat] || 0) + 1;
     });
-    const keys = Object.keys(countsPerCat).sort((a, b) => countsPerCat[b] - countsPerCat[a]);
+    const keys = Object.keys(countsPerCat).sort((a, b) => {
+      if (a === 'other') return 1;
+      if (b === 'other') return -1;
+      return countsPerCat[b] - countsPerCat[a];
+    });
     return [
       { key: 'all', label: t('allCategories'), icon: '✨', count: ingredients.length },
       ...keys.map(k => {
-        const meta = CATEGORY_MAP[k.trim().toUpperCase()] || { ru: k, en: k, icon: '📦' };
+        const pt = PRODUCT_TYPE_MAP[k] || PRODUCT_TYPE_MAP['other'];
         return {
           key: k,
-          label: lang === 'ru' ? meta.ru : meta.en,
-          icon: meta.icon,
+          label: lang === 'ru' ? pt.nameRu : pt.nameEn,
+          icon: PRODUCT_TYPE_ICONS[k] || '📦',
           count: countsPerCat[k]
         };
       })
@@ -509,7 +539,7 @@ export default function App() {
     });
 
     ingredients.forEach(ing => {
-      const catKey = ing.supplier_name || 'other';
+      const catKey = resolveProductType(ing)?.id || 'other';
       const matchCat = selectedCategory === 'all' || catKey === selectedCategory;
       const matchSearch = !q || ing.ingredient_name.toLowerCase().includes(q);
 
