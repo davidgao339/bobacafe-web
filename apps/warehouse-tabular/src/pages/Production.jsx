@@ -42,7 +42,9 @@ export default function Production({ role }) {
   const [isOpen, setIsOpen] = useState(false)
 
   const ingredients = config.ingredients || []
-  const products = ingredients.filter(i => getRecipeForProduct(i, config))
+  const products = ingredients.filter(i =>
+    getRecipeForProduct(i, config) || i.itemClass === 'finished' || i.itemClass === 'intermediate'
+  )
   const unlinkedRecipes = useMemo(() => {
     const matchedRecipes = new Set(products.map(ing => getRecipeForProduct(ing, config)).filter(Boolean))
     return Object.entries(config.recipes || {})

@@ -211,16 +211,17 @@ function CountTab({ date, setDate }) {
 
           const groups = {}
           sorted.forEach(p => {
-            const pt = getProductType(p) || 'ingredient'
-            if (!groups[pt]) groups[pt] = []
-            groups[pt].push(p)
+            const ptObj = getProductType(p)
+            const ptKey = ptObj?.id || 'other'
+            if (!groups[ptKey]) groups[ptKey] = { label: ptObj?.nameRu || ptObj?.nameEn || 'Прочее', items: [] }
+            groups[ptKey].items.push(p)
           })
 
-          return Object.entries(groups).map(([pt, items]) => (
+          return Object.entries(groups).map(([pt, { label, items }]) => (
             <div key={pt} className="mb-4 last:mb-0">
               <div className="bg-gray-100 px-4 py-2 border-y border-gray-200 sticky top-0 z-10 flex justify-between items-center">
                 <h3 className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                  {pt === 'product' ? 'Finished Products' : 'Raw Ingredients'}
+                  {label}
                 </h3>
                 <span className="text-xs text-gray-500 font-medium">{items.length} items</span>
               </div>

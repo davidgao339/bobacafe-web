@@ -47,10 +47,13 @@ function IngredientsTab() {
   }
 
   const setIngSupplier = (id, supplierId) => {
-    setConfig(prev => ({
-      ...prev,
-      ingredients: prev.ingredients.map(i => i.id === id ? { ...i, supplierId } : i),
-    }))
+    setConfig(prev => {
+      const suppName = (prev.suppliers ?? []).find(s => s.id === supplierId)?.name || null
+      return {
+        ...prev,
+        ingredients: prev.ingredients.map(i => i.id === id ? { ...i, supplierId, supplierName: suppName } : i),
+      }
+    })
   }
 
   const toggleWarehouseOnly = (id) => {
@@ -83,21 +86,27 @@ function IngredientsTab() {
 
   const addIngredient = () => {
     if (!newIng.name.trim()) return
-    setConfig(prev => ({
-      ...prev,
-      ingredients: [
-        ...prev.ingredients,
-        {
-          id: prev._nextIngId,
-          name: newIng.name.trim(),
-          unit: newIng.unit.trim(),
-          supplierId: newIng.supplierId ?? null,
-          productType: newIng.productType || null,
-          warehouseOnly: Boolean(newIng.warehouseOnly),
-        },
-      ],
-      _nextIngId: prev._nextIngId + 1,
-    }))
+    setConfig(prev => {
+      const suppId = newIng.supplierId ?? null
+      const suppName = (prev.suppliers ?? []).find(s => s.id === suppId)?.name || null
+      return {
+        ...prev,
+        ingredients: [
+          ...prev.ingredients,
+          {
+            id: prev._nextIngId,
+            name: newIng.name.trim(),
+            unit: newIng.unit.trim(),
+            supplierId: suppId,
+            supplierName: suppName,
+            productType: newIng.productType || null,
+            warehouseOnly: Boolean(newIng.warehouseOnly),
+            itemClass: newIng.warehouseOnly ? 'whs_only' : 'dual_use',
+          },
+        ],
+        _nextIngId: prev._nextIngId + 1,
+      }
+    })
     setNewIng({ name: '', unit: '', supplierId: null, productType: '', warehouseOnly: false })
     setAdding(false)
   }
@@ -691,15 +700,17 @@ function RecipesTab() {
         )
         if (!hasSku) {
           const detected = detectProductType(selected, 'шт')?.id || 'other'
+          const mfgSupp = (prev.suppliers || []).find(s => String(s.name || '').trim().toUpperCase() === 'ПРОИЗВОДСТВО')
           const newSku = {
             id: prev._nextIngId,
             name: selected,
             unit: 'шт',
-            supplierId: null,
+            supplierId: mfgSupp?.id ?? null,
+            supplierName: mfgSupp?.name ?? 'ПРОИЗВОДСТВО',
             productType: detected,
             warehouseOnly: false,
             hidden: false,
-            itemClass: ['mochi', 'pancakes', 'corndogs'].includes(detected) ? 'finished' : 'intermediate',
+            itemClass: (dimMatch || ['mochi', 'pancakes', 'corndogs'].includes(detected)) ? 'finished' : 'intermediate',
             productId: dimMatch?.productId ?? null,
           }
           next.ingredients = [...(prev.ingredients || []), newSku]

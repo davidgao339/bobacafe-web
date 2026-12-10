@@ -133,6 +133,11 @@ def build_unmapped_query(lookback_days: int | None = 30) -> str:
             FROM workspace.gold.dim_product
             WHERE product_ru IS NOT NULL
               AND TRIM(product_ru) != ''
+            UNION
+            SELECT DISTINCT pos_nkey AS nkey
+            FROM workspace.gold.dim_product_alias
+            WHERE pos_nkey IS NOT NULL
+              AND TRIM(pos_nkey) != ''
         ),
         tx_summary AS (
             SELECT
@@ -157,6 +162,37 @@ def build_unmapped_query(lookback_days: int | None = 30) -> str:
           ON d.nkey = tx.nkey
         WHERE d.nkey IS NULL
         ORDER BY tx.recent_transaction_count DESC, tx.pos_product_name ASC
+    """.strip()
+
+
+def build_map_alias_sql(pos_product_name: str, product_id: int) -> str | None:
+    """Build an idempotent MERGE mapping a raw POS spelling (by nkey) to an existing product_id."""
+    raw_name = clean_text(pos_product_name)
+    pid = _to_int(product_id, 0)
+    if not raw_name or pid <= 0:
+        return None
+    nkey = normalize_pos_key_py(raw_name)
+    if not nkey:
+        return None
+
+    return f"""
+        MERGE INTO workspace.gold.dim_product_alias AS target
+        USING (
+            SELECT
+                CAST('{sql_str(nkey)}' AS STRING) AS pos_nkey,
+                CAST('{sql_str(raw_name)}' AS STRING) AS raw_pos_name,
+                CAST({pid} AS INT) AS product_id
+        ) AS source
+        ON target.pos_nkey = source.pos_nkey
+        WHEN MATCHED THEN UPDATE SET
+            raw_pos_name = source.raw_pos_name,
+            product_id = source.product_id,
+            updated_at = current_timestamp()
+        WHEN NOT MATCHED THEN INSERT (
+            pos_nkey, raw_pos_name, product_id, updated_at
+        ) VALUES (
+            source.pos_nkey, source.raw_pos_name, source.product_id, current_timestamp()
+        )
     """.strip()
 
 
@@ -228,10 +264,61 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
     return row.to_dict() if hasattr(row, "to_dict") else dict(row)
 
 
+def find_duplicate_active_nkeys(existing_df: pd.DataFrame, modified_rows: list[Any]) -> list[str]:
+    """
+    Detect whether applying `modified_rows` to `existing_df` would produce
+    duplicate active `nkey` values in workspace.gold.dim_product.
+    Only reports conflicts for nkeys touched by `modified_rows`.
+    """
+    active_by_pid: dict[int, tuple[str, str]] = {}
+    if existing_df is not None and not existing_df.empty:
+        for _, row in existing_df.iterrows():
+            pid = _to_int(row.get("product_id"), 0)
+            p_ru = clean_text(row.get("product_ru"))
+            if pid > 0 and p_ru and _to_bool(row.get("is_active"), True):
+                nk = normalize_pos_key_py(p_ru)
+                if nk:
+                    active_by_pid[pid] = (p_ru, nk)
+
+    touched_nkeys: set[str] = set()
+    new_active: list[tuple[str, str]] = []
+    for raw_row in modified_rows:
+        row = _row_to_dict(raw_row)
+        pid = _to_int(row.get("product_id"), 0)
+        p_ru = clean_text(row.get("product_ru"))
+        is_act = _to_bool(row.get("is_active"), True)
+        nk = normalize_pos_key_py(p_ru) if p_ru else ""
+
+        if pid > 0:
+            if is_act and nk:
+                active_by_pid[pid] = (p_ru, nk)
+                touched_nkeys.add(nk)
+            else:
+                active_by_pid.pop(pid, None)
+        elif is_act and nk:
+            new_active.append((p_ru, nk))
+            touched_nkeys.add(nk)
+
+    by_nkey: dict[str, list[str]] = {}
+    for pid, (p_ru, nk) in active_by_pid.items():
+        if nk in touched_nkeys:
+            by_nkey.setdefault(nk, []).append(f"'{p_ru}' (id={pid})")
+    for p_ru, nk in new_active:
+        if nk in touched_nkeys:
+            by_nkey.setdefault(nk, []).append(f"'{p_ru}' (new)")
+
+    return [
+        f"Duplicate active product key '{nk}': " + ", ".join(entries)
+        for nk, entries in sorted(by_nkey.items())
+        if len(entries) > 1
+    ]
+
+
 def build_dim_product_save_sqls(modified_rows: list[Any]) -> list[str]:
     """Build batched Databricks SQL statements (1 MERGE for existing, 1 INSERT for new)."""
     existing_tuples: list[str] = []
     new_tuples: list[str] = []
+    seen_new_nkeys: set[str] = set()
 
     for raw_row in modified_rows:
         row = _row_to_dict(raw_row)
@@ -258,6 +345,11 @@ def build_dim_product_save_sqls(modified_rows: list[Any]) -> list[str]:
                 f"CAST({price} AS DOUBLE))"
             )
         else:
+            nk = normalize_pos_key_py(p_ru)
+            if is_act and nk in seen_new_nkeys:
+                continue
+            if is_act and nk:
+                seen_new_nkeys.add(nk)
             new_tuples.append(
                 f"(CAST('{sql_str(p_ru)}' AS STRING), CAST({parent_id} AS INT), "
                 f"CAST('{sql_str(p_en)}' AS STRING), CAST('{sql_str(cat)}' AS STRING), "
@@ -293,6 +385,8 @@ def build_dim_product_save_sqls(modified_rows: list[Any]) -> list[str]:
 
     if new_tuples:
         values_sql = ",\n                ".join(new_tuples)
+        dim_nkey = normalize_pos_key_sql("product_ru")
+        src_nkey = normalize_pos_key_sql("v.product_ru")
         sqls.append(f"""
             INSERT INTO workspace.gold.dim_product (
                 product_id, parent_product_id, product_ru, parent_product_en, parent_product_ru,
@@ -321,6 +415,15 @@ def build_dim_product_save_sqls(modified_rows: list[Any]) -> list[str]:
                 VALUES
                 {values_sql}
             ) AS v(product_ru, parent_product_id, parent_product_en, category, subcategory, variant, is_modifier, is_active, base_price)
+            LEFT JOIN (
+                SELECT DISTINCT {dim_nkey} AS nkey
+                FROM workspace.gold.dim_product
+                WHERE COALESCE(is_active, TRUE) = TRUE
+                  AND product_ru IS NOT NULL
+                  AND TRIM(product_ru) != ''
+            ) existing
+              ON existing.nkey = {src_nkey}
+            WHERE existing.nkey IS NULL OR NOT v.is_active
         """.strip())
 
     return sqls
@@ -431,12 +534,14 @@ def build_dim_ingredients_merge_sql(rows: list[Any]) -> str | None:
         i_wh = _to_bool(row.get("is_warehouse_only"), False)
         i_hid = _to_bool(row.get("is_hidden"), False)
         i_cost = _to_float(row.get("cost_per_unit"), 0.0)
+        i_class = clean_text(row.get("item_class"), "")
+        i_class_sql = f"CAST('{sql_str(i_class)}' AS STRING)" if i_class else "CAST(NULL AS STRING)"
 
         tuples.append(
             f"(CAST({i_id} AS INT), CAST('{sql_str(i_name)}' AS STRING), "
             f"CAST('{sql_str(i_unit)}' AS STRING), CAST('{sql_str(i_ptype)}' AS STRING), "
             f"CAST('{sql_str(i_sname)}' AS STRING), CAST({str(i_wh).upper()} AS BOOLEAN), "
-            f"CAST({str(i_hid).upper()} AS BOOLEAN), CAST({i_cost} AS DOUBLE))"
+            f"CAST({str(i_hid).upper()} AS BOOLEAN), CAST({i_cost} AS DOUBLE), {i_class_sql})"
         )
 
     if not tuples:
@@ -449,7 +554,7 @@ def build_dim_ingredients_merge_sql(rows: list[Any]) -> str | None:
             SELECT * FROM (
                 VALUES
                 {values_sql}
-            ) AS v(ingredient_id, ingredient_name, unit, product_type, supplier_name, is_warehouse_only, is_hidden, cost_per_unit)
+            ) AS v(ingredient_id, ingredient_name, unit, product_type, supplier_name, is_warehouse_only, is_hidden, cost_per_unit, item_class)
         ) AS source
         ON target.ingredient_id = source.ingredient_id
         WHEN MATCHED THEN UPDATE SET
@@ -459,13 +564,14 @@ def build_dim_ingredients_merge_sql(rows: list[Any]) -> str | None:
             supplier_name = source.supplier_name,
             is_warehouse_only = source.is_warehouse_only,
             is_hidden = source.is_hidden,
-            cost_per_unit = source.cost_per_unit
+            cost_per_unit = source.cost_per_unit,
+            item_class = COALESCE(source.item_class, target.item_class)
         WHEN NOT MATCHED THEN INSERT (
             ingredient_id, ingredient_name, unit, product_type, supplier_id, supplier_name,
-            is_warehouse_only, is_hidden, cost_per_unit
+            is_warehouse_only, is_hidden, cost_per_unit, item_class
         ) VALUES (
             source.ingredient_id, source.ingredient_name, source.unit, source.product_type, NULL, source.supplier_name,
-            source.is_warehouse_only, source.is_hidden, source.cost_per_unit
+            source.is_warehouse_only, source.is_hidden, source.cost_per_unit, source.item_class
         )
     """.strip()
 

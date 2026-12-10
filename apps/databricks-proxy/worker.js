@@ -113,12 +113,6 @@ async function handleSaveBackup(request, env, ctx) {
   // Write full payload with metadata
   await env.BACKUP_STORE.put(`backup:${id}`, JSON.stringify(body), { metadata: meta })
 
-  // Asynchronously mirror to D1 (Dual-Write)
-  if (env.DB) {
-    env.DB.batch([]).catch(() => { }) // warm up
-    ctx.waitUntil(syncToD1(env.DB, body).catch(e => console.error('D1 Sync Error:', e.message)))
-  }
-
   // Clean up old backups based on list
   const result = await env.BACKUP_STORE.list({ prefix: 'backup:' })
   const backups = result.keys
@@ -308,65 +302,7 @@ async function handleLakehouseSql(request, env) {
   }
 }
 
-async function syncToD1(db, payload) {
-  const { config, data } = payload
-  if (!config || !data) return
-
-  const statements = []
-
-  // 1. Ingredients
-  if (config.ingredients) {
-    statements.push(db.prepare(`DELETE FROM ingredients`))
-    for (const ing of config.ingredients) {
-      statements.push(db.prepare(
-        `INSERT INTO ingredients (id, name, unit, productType, supplierId, hidden, warehouseOnly) VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).bind(ing.id, ing.name, ing.unit, ing.productType || null, ing.supplierId || null, ing.hidden ? 1 : 0, ing.warehouseOnly ? 1 : 0))
-    }
-  }
-
-  // 2. Recipes — removed: recipes are lakehouse-only now. The legacy D1
-  // `recipes` table is no longer maintained (apps write
-  // fact_recipe_ingredients in LH directly; the nightly sync no longer
-  // rebuilds it from D1 either).
-
-  // 3. Purchase Orders
-  if (data.purchaseOrders) {
-    statements.push(db.prepare(`DELETE FROM purchase_orders`))
-    for (const po of data.purchaseOrders) {
-      statements.push(db.prepare(
-        `INSERT INTO purchase_orders (id, store, status, receivedAt, fromLocation, toLocation, createdDate, sentDate, lines) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(po.id, po.store, po.status, po.receivedAt || null, po.fromLocation || null, po.toLocation || null, po.createdDate || null, po.sentDate || null, JSON.stringify(po.lines || [])))
-    }
-  }
-
-  // 4. Transactions
-  if (data.transactions) {
-    statements.push(db.prepare(`DELETE FROM transactions`))
-    for (const tx of data.transactions) {
-      statements.push(db.prepare(
-        `INSERT INTO transactions (id, store, date, type, ingredientId, quantity, poId, reason, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(tx.id, tx.store, tx.date, tx.type, tx.ingredientId, tx.quantity, tx.poId || null, tx.reason || null, tx.timestamp || new Date().toISOString()))
-    }
-  }
-
-  // 5. Audits
-  if (data.audits) {
-    statements.push(db.prepare(`DELETE FROM audits`))
-    for (const audit of data.audits) {
-      statements.push(db.prepare(
-        `INSERT INTO audits (id, store, date, counts, timestamp, status) VALUES (?, ?, ?, ?, ?, ?)`
-      ).bind(audit.id, audit.store, audit.date, JSON.stringify(audit.counts || {}), audit.timestamp || new Date().toISOString(), audit.status || 'approved'))
-    }
-  }
-
-  // Execute in batches to prevent overwhelming D1 limits
-  const BATCH_SIZE = 50
-  for (let i = 0; i < statements.length; i += BATCH_SIZE) {
-    await db.batch(statements.slice(i, i + BATCH_SIZE))
-  }
-}
-
-// â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
 function json(data) {
   return new Response(JSON.stringify(data), {

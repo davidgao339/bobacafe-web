@@ -47,10 +47,13 @@ function IngredientsTab() {
   }
 
   const setIngSupplier = (id, supplierId) => {
-    setConfig(prev => ({
-      ...prev,
-      ingredients: prev.ingredients.map(i => i.id === id ? { ...i, supplierId } : i),
-    }))
+    setConfig(prev => {
+      const suppName = (prev.suppliers ?? []).find(s => s.id === supplierId)?.name || null
+      return {
+        ...prev,
+        ingredients: prev.ingredients.map(i => i.id === id ? { ...i, supplierId, supplierName: suppName } : i),
+      }
+    })
   }
 
   const toggleWarehouseOnly = (id) => {
@@ -91,21 +94,27 @@ function IngredientsTab() {
 
   const addIngredient = () => {
     if (!newIng.name.trim()) return
-    setConfig(prev => ({
-      ...prev,
-      ingredients: [
-        ...prev.ingredients,
-        {
-          id: prev._nextIngId,
-          name: newIng.name.trim(),
-          unit: newIng.unit.trim(),
-          supplierId: newIng.supplierId ?? null,
-          productType: newIng.productType || null,
-          warehouseOnly: Boolean(newIng.warehouseOnly),
-        },
-      ],
-      _nextIngId: prev._nextIngId + 1,
-    }))
+    setConfig(prev => {
+      const suppId = newIng.supplierId ?? null
+      const suppName = (prev.suppliers ?? []).find(s => s.id === suppId)?.name || null
+      return {
+        ...prev,
+        ingredients: [
+          ...prev.ingredients,
+          {
+            id: prev._nextIngId,
+            name: newIng.name.trim(),
+            unit: newIng.unit.trim(),
+            supplierId: suppId,
+            supplierName: suppName,
+            productType: newIng.productType || null,
+            warehouseOnly: Boolean(newIng.warehouseOnly),
+            itemClass: newIng.warehouseOnly ? 'whs_only' : 'store_only',
+          },
+        ],
+        _nextIngId: prev._nextIngId + 1,
+      }
+    })
     setNewIng({ name: '', unit: '', supplierId: null, productType: '', warehouseOnly: false })
     setAdding(false)
   }
@@ -770,7 +779,11 @@ function RecipesTab() {
   const draftIngredients = editing
     ? allIngredients.filter(i => i.id in draftQtys)
     : recipeIngredients
-  const draftUnused = allIngredients.filter(i => !(i.id in draftQtys))
+  // Retail recipes may only pick store-visible ingredients (never whs_only raws).
+  const isStoreUsable = (i) => i.itemClass != null
+    ? i.itemClass !== 'whs_only'
+    : !i.warehouseOnly
+  const draftUnused = allIngredients.filter(i => !(i.id in draftQtys) && isStoreUsable(i))
 
   return (
     <div className="flex flex-col md:flex-row gap-4 h-full">

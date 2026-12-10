@@ -1,9 +1,7 @@
 name: Sync D1 to Databricks Lakehouse
 
 on:
-  schedule:
-    # Daily at 02:00 UTC (after store close and daily audit submissions)
-    - cron: "0 2 * * *"
+  # Schedule disabled: apps now write directly to Lakehouse (D1 retired as primary).
   workflow_dispatch:
 
 permissions:

@@ -26,8 +26,10 @@ from mdm_logic import (
     compute_row_diffs,
     build_unmapped_query,
     build_import_unmapped_sql,
+    build_map_alias_sql,
     build_dim_product_save_sqls,
     build_recalculate_parent_ids_sqls,
+    find_duplicate_active_nkeys,
     build_dim_ingredients_merge_sql,
     build_d1_ingredient_upserts,
 )
@@ -450,6 +452,9 @@ if selected_module == "🧋 Products & Menu (dim_product)":
         st.session_state["prod_editor_ver"] = st.session_state.get("prod_editor_ver", 0) + 1
 
     def _save_product_rows(rows_to_save, success_msg: str):
+        conflicts = find_duplicate_active_nkeys(df_prod, rows_to_save)
+        if conflicts:
+            raise ValueError("Cannot save duplicate active product names:\n- " + "\n- ".join(conflicts))
         sqls = build_dim_product_save_sqls(rows_to_save)
         if not sqls:
             st.warning("⚠️ No valid changes detected to save.")
@@ -687,6 +692,46 @@ if selected_module == "🧋 Products & Menu (dim_product)":
                         if "prod_save_msg" in st.session_state:
                             st.rerun()
 
+            # ── Map a POS spelling variant as an alias to an existing canonical product ──
+            active_products = df_prod[df_prod["is_active"] == True] if not df_prod.empty else pd.DataFrame()
+            if not active_products.empty:
+                st.markdown("#### 🔗 Or Map as Alias to an Existing Product")
+                st.caption("Use this when POS has a different spelling for an already-existing product — avoids creating duplicate rows in `dim_product`.")
+                ac1, ac2, ac3 = st.columns([3, 3, 1.5])
+                with ac1:
+                    alias_pos_name = st.selectbox(
+                        "Unmapped POS Name",
+                        options=unmapped_df["pos_product_name"].tolist(),
+                        key="alias_pos_name_select",
+                    )
+                with ac2:
+                    canon_options = [
+                        (int(r["product_id"]), f"{r['product_ru']} (id={int(r['product_id'])})")
+                        for _, r in active_products.sort_values("product_ru").iterrows()
+                    ]
+                    target_choice = st.selectbox(
+                        "Canonical Product",
+                        options=canon_options,
+                        format_func=lambda opt: opt[1],
+                        key="alias_target_product_select",
+                    )
+                with ac3:
+                    st.write("")
+                    st.write("")
+                    if st.button("🔗 Save Alias", use_container_width=True, key="save_alias_btn"):
+                        alias_sql = build_map_alias_sql(alias_pos_name, target_choice[0])
+                        if alias_sql:
+                            with st.spinner(f"Mapping '{alias_pos_name}' → {target_choice[1]}..."):
+                                try:
+                                    execute_databricks_sql(alias_sql)
+                                    st.session_state["prod_save_msg"] = f"✅ Mapped alias '{alias_pos_name}' → {target_choice[1]}!"
+                                except Exception as err:
+                                    st.error(f"❌ Failed to save alias: {err}")
+                                finally:
+                                    _clear_product_caches()
+                                if "prod_save_msg" in st.session_state:
+                                    st.rerun()
+
         st.divider()
 
         # ── Section 2: Imported & Pending Classification ──
@@ -855,9 +900,10 @@ elif selected_module == "🍓 Ingredients & Stock (dim_ingredients)":
         ing_ver = st.session_state.get("ing_editor_ver", 0)
         ing_editor_key = f"ing_editor_{ing_ver}_{hash((ing_search, sel_type, sel_supp))}"
 
+        ITEM_CLASSES = ["finished", "intermediate", "store_only", "dual_use", "whs_only"]
         edited_ing_df = st.data_editor(
             f_ing,
-            disabled=["ingredient_id", "item_class"],
+            disabled=["ingredient_id"],
             num_rows="fixed",
             column_config={
                 "ingredient_id": st.column_config.NumberColumn("ID", format="%d", width="small", help="Unique ID", disabled=True),
@@ -866,7 +912,7 @@ elif selected_module == "🍓 Ingredients & Stock (dim_ingredients)":
                 "unit": st.column_config.SelectboxColumn("Unit", options=all_units, required=True, width="small"),
                 "product_type": st.column_config.SelectboxColumn("Product Type", options=all_types, required=True, width="medium"),
                 "supplier_name": st.column_config.TextColumn("Supplier", width="medium", help="Vendor name or supply channel"),
-                "item_class": st.column_config.TextColumn("Echelon Class", width="small", disabled=True, help="Assigned by nightly echelon classification"),
+                "item_class": st.column_config.SelectboxColumn("Echelon Class", options=ITEM_CLASSES, width="small", help="finished / intermediate / store_only / dual_use / whs_only"),
                 "is_warehouse_only": st.column_config.CheckboxColumn("Warehouse Only?", width="small"),
                 "is_hidden": st.column_config.CheckboxColumn("Hidden?", width="small", help="Hide from retail store audit forms"),
             },
@@ -878,7 +924,7 @@ elif selected_module == "🍓 Ingredients & Stock (dim_ingredients)":
         mod_ing_rows, _ = compute_row_diffs(
             f_ing,
             edited_ing_df,
-            ["ingredient_name", "unit", "supplier_name", "product_type", "cost_per_unit", "is_warehouse_only", "is_hidden"],
+            ["ingredient_name", "unit", "supplier_name", "product_type", "cost_per_unit", "item_class", "is_warehouse_only", "is_hidden"],
             required_text_col="ingredient_name",
         )
 
@@ -924,11 +970,7 @@ elif selected_module == "🍓 Ingredients & Stock (dim_ingredients)":
                         if merge_sql:
                             execute_databricks_sql(merge_sql)
 
-                        d1_errors = _run_d1_sync(enriched_rows)
-                        if d1_errors:
-                            st.session_state["ing_warn_msg"] = f"⚠️ Saved to Delta Lake, but Cloudflare D1 dual-write had error(s): {'; '.join(d1_errors[:2])}"
-                        else:
-                            st.session_state["ing_save_msg"] = f"✅ Successfully saved {len(enriched_rows)} ingredient update(s) to Delta Lake & Cloudflare D1!"
+                        st.session_state["ing_save_msg"] = f"✅ Successfully saved {len(enriched_rows)} ingredient update(s) to Delta Lake!"
                     except Exception as err:
                         st.error(f"❌ Failed to persist ingredient changes: {err}")
                     finally:
@@ -950,8 +992,8 @@ elif selected_module == "🍓 Ingredients & Stock (dim_ingredients)":
 
             with col_a2:
                 new_ptype = st.selectbox("Product Type *", KNOWN_PRODUCT_TYPES, index=0)
-                new_supplier = st.text_input("Supplier / Vendor", placeholder="e.g. Киданова, Купер, Склад")
-                new_wh = st.checkbox("Warehouse Exclusive (Not for retail stores)", value=False)
+                new_class = st.selectbox("Echelon Class *", ["store_only", "dual_use", "finished", "intermediate", "whs_only"], index=0)
+                new_supplier = st.text_input("Supplier / Vendor", placeholder="e.g. ПРОИЗВОДСТВО, Киданова, Купер")
                 new_hid = st.checkbox("Hidden from Audits", value=False)
 
             submitted_new = st.form_submit_button("✨ Create Ingredient", type="primary", use_container_width=True)
@@ -976,34 +1018,18 @@ elif selected_module == "🍓 Ingredients & Stock (dim_ingredients)":
                             next_id_df = execute_databricks_sql(id_query)
                             next_id = int(next_id_df.iloc[0]["next_id"])
 
+                            new_wh = (new_class == "whs_only")
                             ins_sql = f"""
                                 INSERT INTO workspace.inventory_tabular.dim_ingredients (
                                     ingredient_id, ingredient_name, unit, product_type, supplier_id, supplier_name,
-                                    is_warehouse_only, is_hidden, cost_per_unit
+                                    is_warehouse_only, is_hidden, cost_per_unit, item_class
                                 ) VALUES (
                                     {next_id}, '{sql_str(raw_name)}', '{sql_str(new_unit)}', '{sql_str(new_ptype)}', NULL, '{sql_str(raw_supplier)}',
-                                    {bool(new_wh)}, {bool(new_hid)}, {float(new_cost)}
+                                    {bool(new_wh)}, {bool(new_hid)}, {float(new_cost)}, '{sql_str(new_class)}'
                                 )
                             """
                             execute_databricks_sql(ins_sql)
-
-                            d1_errors = _run_d1_sync([{
-                                "ingredient_id": next_id,
-                                "ingredient_name": raw_name,
-                                "unit": new_unit,
-                                "product_type": new_ptype,
-                                "supplier_id": None,
-                                "supplier_name": raw_supplier,
-                                "is_warehouse_only": bool(new_wh),
-                                "is_hidden": bool(new_hid),
-                                "cost_per_unit": float(new_cost),
-                                "last_purchase_cost": None,
-                                "last_purchase_date": None,
-                            }])
-                            if d1_errors:
-                                st.warning(f"⚠️ Created **#{next_id} — {raw_name}** in Delta Lake, but D1 dual-write failed: {'; '.join(d1_errors[:2])}")
-                            else:
-                                st.success(f"🎉 Created Ingredient **#{next_id} — {raw_name}** successfully in Delta Lake and D1!")
+                            st.success(f"🎉 Created Ingredient **#{next_id} — {raw_name}** successfully in Delta Lake!")
                         except Exception as err:
                             st.error(f"❌ Failed to create ingredient: {err}")
                         finally:

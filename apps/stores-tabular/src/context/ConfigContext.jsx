@@ -1,6 +1,8 @@
 import { createContext, useContext, useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import { stores as STORES } from '@inventory/data/fakeData'
-import { fetchDatabricksSales, queryD1 } from '@inventory/services/api'
+import { fetchDatabricksSales } from '@inventory/services/api'
+// D1 retired — Lakehouse is the single source of truth; no-op stub disables all legacy D1 dual-writes.
+const queryD1 = () => Promise.resolve([])
 import { fetchCurrentInventory, fetchLh, fetchStockStats, LH_PUSH, runDatabricksSql, esc } from '../services/databricks'
 import { useCalcs } from '../hooks/useInventoryCalcs'
 import SyncErrorToast from '@inventory/components/SyncErrorToast'
@@ -262,57 +264,29 @@ export function ConfigProvider({ children }) {
   useEffect(() => {
     async function loadFromD1() {
       try {
-        // 6c: Lakehouse is THE read path — no toggle. D1 remains only as a
-        // bootstrap when credentials aren't configured yet (first run).
-        const useLh = Boolean(settings?.token && settings?.warehouseId)
-        const lh = qk => fetchLh(settings.token, settings.warehouseId, qk).then(coerceLhRows)
+        // Lakehouse is the sole read path (routes through /lh/sql proxy when no client token is set).
+        const token = settings?.token || ''
+        const warehouseId = settings?.warehouseId || ''
+        const lh = qk => fetchLh(token, warehouseId, qk).then(coerceLhRows)
 
-        const loadRecipesWithFallback = async (queryKey, recipeType) => {
-          try {
-            const rows = await fetchLh(settings?.token || '', settings?.warehouseId || '', queryKey).then(coerceLhRows)
-            if (rows && rows.length > 0) return rows
-          } catch (e) {
-            console.warn(`LH ${queryKey} load failed, falling back to D1:`, e)
-          }
-          return queryD1('SELECT recipe_product_name, ingredient_id, amount_per_serving FROM fact_recipe_ingredients WHERE recipe_type = ?', [recipeType]).catch(() => [])
-        }
-
-        const [storesRes, aliasesRes, ingRes, recRes, recRetailRes, suppRes, txRes, posRes, linesRes, audHeadersRes, audCountsRes, payRes, prodRes] = useLh
-          ? await Promise.all([
-              lh('stores'),
-              Promise.resolve([]),
-              lh('ingredients'),
-              lh('recipes').catch(() => queryD1("SELECT recipe_product_name, ingredient_id, amount_per_serving FROM fact_recipe_ingredients WHERE recipe_type = 'production'").catch(() => [])),
-              lh('recipesRetail').catch(() => queryD1("SELECT recipe_product_name, ingredient_id, amount_per_serving FROM fact_recipe_ingredients WHERE recipe_type = 'retail'").catch(() => [])),
-              lh('suppliers'),
-              lh('transactions'),
-              lh('purchaseOrders'),
-              lh('poLines'),
-              lh('auditHeaders'),
-              lh('auditCounts'),
-              lh('cookUnitPay'),
-              // Product master is best-effort: a gold-schema permission error
-              // must not take down the whole load — the Recipes tab falls
-              // back to its legacy sales-derived universe.
-              lh('dimProduct').catch(() => []),
-            ])
-          : await Promise.all([
-              queryD1('SELECT * FROM dim_stores ORDER BY store_id ASC'),
-              queryD1('SELECT * FROM dim_store_aliases'),
-              fetchLh(settings?.token || '', settings?.warehouseId || '', 'ingredients').then(coerceLhRows).catch(() =>
-                queryD1('SELECT ingredient_id AS id, ingredient_name AS name, unit, product_type AS productType, supplier_id AS supplierId, supplier_name AS supplierName, is_warehouse_only AS warehouseOnly, is_hidden AS hidden, cost_per_unit AS costPerUnit, last_purchase_cost AS lastPurchaseCost, wac_cost_30d AS wacCost30d FROM dim_ingredients')
-              ),
-              loadRecipesWithFallback('recipes', 'production'),
-              loadRecipesWithFallback('recipesRetail', 'retail'),
-              queryD1('SELECT * FROM suppliers'),
-              queryD1('SELECT transaction_id AS id, store_id AS storeId, store_code AS storeCode, transaction_date AS date, transaction_timestamp AS timestamp, transaction_type AS type, ingredient_id AS ingredientId, ingredient_name AS ingredientName, quantity, po_id AS poId, reason FROM fact_inventory_transactions ORDER BY transaction_date DESC, transaction_timestamp DESC'),
-              queryD1('SELECT * FROM fact_purchase_orders ORDER BY po_id DESC'),
-              queryD1('SELECT * FROM fact_purchase_order_lines ORDER BY po_id, line_index ASC'),
-              queryD1('SELECT audit_id AS id, store_id AS storeId, store_code AS storeCode, audit_date AS date, audit_timestamp AS timestamp, status FROM fact_audit_headers ORDER BY audit_date DESC, audit_timestamp DESC'),
-              queryD1('SELECT audit_id, ingredient_id, count_quantity FROM fact_audit_counts'),
-              queryD1("SELECT product_name, pay_rate FROM dim_cook_unit_pay").catch(() => []),
-              fetchLh(settings?.token || '', settings?.warehouseId || '', 'dimProduct').then(coerceLhRows).catch(() => []),
-            ])
+        const [storesRes, aliasesRes, ingRes, recRes, recRetailRes, suppRes, txRes, posRes, linesRes, audHeadersRes, audCountsRes, payRes, prodRes] = await Promise.all([
+          lh('stores'),
+          Promise.resolve([]),
+          lh('ingredients'),
+          lh('recipes').catch(() => []),
+          lh('recipesRetail').catch(() => []),
+          lh('suppliers'),
+          lh('transactions'),
+          lh('purchaseOrders'),
+          lh('poLines'),
+          lh('auditHeaders'),
+          lh('auditCounts'),
+          lh('cookUnitPay').catch(() => []),
+          // Product master is best-effort: a gold-schema permission error
+          // must not take down the whole load — the Recipes tab falls
+          // back to its legacy sales-derived universe.
+          lh('dimProduct').catch(() => []),
+        ])
 
         const CANONICAL_UI_STORE_NAMES = {
           1: 'НОВО КП',
@@ -399,7 +373,7 @@ export function ConfigProvider({ children }) {
           wacCost30d: i.wacCost30d != null ? Number(i.wacCost30d) : 0,
         }))
         const ingredients = allIngredients.filter(i =>
-          i.itemClass != null ? STORE_VISIBLE_CLASSES.includes(i.itemClass) : !i.warehouseOnly)
+          !i.hidden && (i.itemClass != null ? STORE_VISIBLE_CLASSES.includes(i.itemClass) : !i.warehouseOnly))
 
         // Product master (read-only from lakehouse). isActive default TRUE —
         // dim_product rows with NULL is_active are live items (menu-manager
@@ -1401,15 +1375,12 @@ export function ConfigProvider({ children }) {
       const numRate = parseFloat(rate)
       if (!isNaN(numRate) && numRate >= 0) {
         nextUnitPay[productName] = numRate
-        queryD1("INSERT OR REPLACE INTO dim_cook_unit_pay (product_name, pay_rate) VALUES (?, ?)", [productName, numRate]).catch(console.error)
         lhPush(curSettings, [LH_PUSH.cookPay(productName, numRate)])
       } else {
         delete nextUnitPay[productName]
-        queryD1("DELETE FROM dim_cook_unit_pay WHERE product_name = ?", [productName]).catch(console.error)
         lhPush(curSettings, [LH_PUSH.cookPay(productName, null)])
       }
       saveToStorage(COOK_UNIT_PAY_KEY, nextUnitPay)
-      queryD1("INSERT OR REPLACE INTO settings (key, value) VALUES ('cook_unit_pay', ?)", [JSON.stringify(nextUnitPay)]).catch(console.error)
       return {
         ...prev,
         unitPay: nextUnitPay
@@ -1420,7 +1391,6 @@ export function ConfigProvider({ children }) {
   const addSupplier = useCallback((name) => {
     setConfigState(prev => {
       const id = prev._nextSupplierId ?? 1
-      queryD1(`INSERT INTO suppliers (id, name) VALUES (?, ?)`, [id, name]).catch(console.error)
       return {
         ...prev,
         suppliers: [...(prev.suppliers ?? []), { id, name }],
@@ -1430,17 +1400,20 @@ export function ConfigProvider({ children }) {
   }, [])
 
   const updateSupplier = useCallback((id, name) => {
-    queryD1(`UPDATE suppliers SET name = ? WHERE id = ?`, [name, id]).catch(console.error)
-    setConfigState(prev => ({ ...prev, suppliers: (prev.suppliers ?? []).map(s => s.id === id ? { ...s, name } : s) }))
+    lhPush(settingsRef.current, [LH_PUSH.upd('dim_ingredients', `supplier_name = '${esc(name)}'`, `supplier_id = ${Number(id)}`)])
+    setConfigState(prev => ({
+      ...prev,
+      suppliers: (prev.suppliers ?? []).map(s => s.id === id ? { ...s, name } : s),
+      ingredients: prev.ingredients.map(i => i.supplierId === id ? { ...i, supplierName: name } : i),
+    }))
   }, [])
 
   const deleteSupplier = useCallback((id) => {
-    queryD1(`DELETE FROM suppliers WHERE id = ?`, [id]).catch(console.error)
-    queryD1(`UPDATE ingredients SET supplierId = NULL WHERE supplierId = ?`, [id]).catch(console.error)
+    lhPush(settingsRef.current, [LH_PUSH.upd('dim_ingredients', `supplier_id = NULL, supplier_name = NULL`, `supplier_id = ${Number(id)}`)])
     setConfigState(prev => ({
       ...prev,
       suppliers: (prev.suppliers ?? []).filter(s => s.id !== id),
-      ingredients: prev.ingredients.map(i => i.supplierId === id ? { ...i, supplierId: null } : i),
+      ingredients: prev.ingredients.map(i => i.supplierId === id ? { ...i, supplierId: null, supplierName: null } : i),
     }))
   }, [])
   

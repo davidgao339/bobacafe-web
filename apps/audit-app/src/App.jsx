@@ -11,8 +11,7 @@ import {
   fetchAuditHistory, 
   fetchAuditDetails, 
   updateAuditStatus, 
-  deleteAudit,
-  pushAuditToLakehouse
+  deleteAudit
 } from './services/d1';
 import { parseAuditCsv, buildTemplateCsv } from './utils/auditCsv';
 
@@ -329,34 +328,16 @@ export default function App() {
 
     setSaving(true);
     try {
-      const saved = await saveAudit({
+      const ingredientNames = Object.fromEntries(ingredients.map(i => [i.ingredient_id, i.ingredient_name]));
+      await saveAudit({
         auditId: editingAuditId || undefined,
         storeId: selectedStore.store_id,
         storeCode: selectedStore.store_code,
         storeName: selectedStore.store_name,
         auditDate,
         counts,
-        status: 'approved'
-      });
-
-      // Real-time lakehouse push (fire-and-forget): orders are placed the same
-      // day right after an audit, so the LH must see the count now, not after
-      // the nightly sync. Failure is non-fatal — the nightly sync is the
-      // backstop — but the user is told.
-      pushAuditToLakehouse({
-        audits: [{
-          auditId: saved.id,
-          storeId: selectedStore.store_id,
-          storeCode: selectedStore.store_code,
-          date: auditDate,
-          ts: new Date().toISOString(),
-          status: 'approved',
-          counts: ingredients
-            .filter(i => counts[i.ingredient_id] !== undefined && counts[i.ingredient_id] !== '')
-            .map(i => ({ ingredientId: i.ingredient_id, name: i.ingredient_name, qty: Number(counts[i.ingredient_id]) })),
-        }],
-      }).then(ok => {
-        if (!ok) showToast(t('lhPushWarning'), 'warning');
+        status: 'approved',
+        ingredientNames
       });
 
       if (editingAuditId) {
@@ -464,9 +445,6 @@ export default function App() {
     if (!confirm(t('confirmDelete'))) return;
     try {
       await deleteAudit(auditId);
-      // Real-time lakehouse delete (fire-and-forget): without this the deleted
-      // audit would keep anchoring the ledger until the nightly prune.
-      pushAuditToLakehouse({ deletes: [auditId] });
       setHistoryList(prev => prev.filter(a => a.audit_id !== auditId));
       showToast(`Audit ${auditId} deleted`, 'info');
     } catch (err) {
@@ -1358,41 +1336,23 @@ function ImportCsvTab({ t, lang, ingredients, stores, showToast }) {
     if (!canImport) return;
     setImporting(true);
     try {
-      const lhAudits = [];
+      const ingredientNames = Object.fromEntries(ingredients.map(i => [i.ingredient_id, i.ingredient_name]));
       for (const a of parsed.audits) {
-        const saved = await saveAudit({
+        await saveAudit({
           storeId: a.storeId,
           storeCode: a.storeCode,
           storeName: a.store,
           auditDate: a.date,
           auditTimestamp: a.time ? `${a.date}T${a.time}:00` : undefined,
           counts: a.counts,
-          status: 'approved'
-        });
-        lhAudits.push({
-          auditId: saved.id,
-          storeId: a.storeId,
-          storeCode: a.storeCode,
-          date: a.date,
-          ts: a.time ? `${a.date}T${a.time}:00` : new Date().toISOString(),
           status: 'approved',
-          counts: Object.entries(a.counts).map(([ingId, qty]) => ({
-            ingredientId: Number(ingId),
-            name: ingredients.find(i => i.ingredient_id === Number(ingId))?.ingredient_name || `Item #${ingId}`,
-            qty: Number(qty),
-          })),
+          ingredientNames
         });
       }
-      // Real-time lakehouse push for ALL imported audits in one request
-      pushAuditToLakehouse({ audits: lhAudits }).then(ok => {
-        if (!ok) showToast(lang === 'ru'
-          ? 'Импорт сохранён, но озеро данных обновится ночью'
-          : 'Import saved, but the lakehouse will catch up overnight', 'warning');
-      });
       setImportedCount(parsed.audits.length);
       setParsed(null);
       if (fileRef.current) fileRef.current.value = '';
-      showToast(lang === 'ru' ? `Импортировано ревизий: ${lhAudits.length}` : `Imported ${lhAudits.length} audit(s)`, 'success');
+      showToast(lang === 'ru' ? `Импортировано ревизий: ${parsed.audits.length}` : `Imported ${parsed.audits.length} audit(s)`, 'success');
     } catch (err) {
       showToast(lang === 'ru' ? 'Ошибка импорта: ' : 'Import error: ' + err.message, 'error');
     } finally {

@@ -59,11 +59,24 @@ dim_picked AS (
     WHERE product_ru IS NOT NULL
   ) t WHERE rn = 1
 ),
+alias_map AS (
+  SELECT a.pos_nkey, a.product_id, p.product_ru AS dim_name
+  FROM workspace.gold.dim_product_alias a
+  JOIN workspace.gold.dim_product p ON p.product_id = a.product_id
+),
 product_map AS (
-  SELECT DISTINCT t.product, dp.product_id, dp.dim_name
-  FROM (SELECT DISTINCT product FROM sales_stream) t
-  JOIN dim_picked dp
-    ON dp.nkey = lower(replace(replace(trim(regexp_replace(t.product, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
+  SELECT DISTINCT
+         t.product,
+         COALESCE(am.product_id, dp.product_id) AS product_id,
+         COALESCE(am.dim_name, dp.dim_name) AS dim_name
+  FROM (
+    SELECT DISTINCT product,
+           lower(replace(replace(trim(regexp_replace(product, '\\s+', ' ')), '-', ' '), 'ё', 'е')) AS nkey
+    FROM sales_stream
+  ) t
+  LEFT JOIN alias_map am ON am.pos_nkey = t.nkey
+  LEFT JOIN dim_picked dp ON dp.nkey = t.nkey
+  WHERE COALESCE(am.product_id, dp.product_id) IS NOT NULL
 ),
 finished_link AS (
   -- One stock-keeping dim_ingredients row per product_id (deduped); used only
@@ -106,27 +119,39 @@ JOIN finished_link fl ON fl.product_id = pm.product_id
 WHERE s.store_id IS NOT NULL
   AND fl.packaging_ingredient_id IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM workspace.inventory_tabular.fact_recipe_ingredients r2
-                  WHERE r2.product_id = pm.product_id AND r2.recipe_type = 'retail')
+                  WHERE r2.product_id = pm.product_id AND r2.recipe_type = 'retail'
+                    AND r2.ingredient_id = fl.packaging_ingredient_id)
 UNION ALL
 -- Path C: NULL-pid retail recipes (pseudo-products) matched by normalized name
+-- Guarded against Path A/B so a linked product never double-counts a legacy NULL-pid recipe.
 SELECT s.store_id, s.event_ts, s.date,
        r.ingredient_id, s.product,
        s.qty AS qty_units, (s.qty * r.amount_per_serving) AS consumed_qty, s.order_number
 FROM sales_stream s
+LEFT JOIN product_map pm ON pm.product = s.product
 JOIN workspace.inventory_tabular.fact_recipe_ingredients r
   ON r.product_id IS NULL AND r.recipe_type = 'retail'
  AND lower(replace(replace(trim(regexp_replace(r.recipe_product_name, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
      = lower(replace(replace(trim(regexp_replace(s.product, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
 WHERE s.store_id IS NOT NULL
+  AND (
+    pm.product_id IS NULL
+    OR (
+      NOT EXISTS (SELECT 1 FROM workspace.inventory_tabular.fact_recipe_ingredients r2
+                  WHERE r2.product_id = pm.product_id AND r2.recipe_type = 'retail')
+      AND NOT EXISTS (SELECT 1 FROM finished_link fl2 WHERE fl2.product_id = pm.product_id)
+    )
+  )
 UNION ALL
--- Path D: Fallback recipe match by normalized name if PID has no recipe and is not finished
+-- Path D: Fallback recipe match by normalized name if PID has no recipe and is not finished.
+-- r.product_id IS NOT NULL prevents double-counting NULL-pid recipes already matched by Path C.
 SELECT s.store_id, s.event_ts, s.date,
        r.ingredient_id, pm.dim_name AS product,
        s.qty AS qty_units, (s.qty * r.amount_per_serving) AS consumed_qty, s.order_number
 FROM sales_stream s
 JOIN product_map pm ON pm.product = s.product
 JOIN workspace.inventory_tabular.fact_recipe_ingredients r
-  ON r.recipe_type = 'retail'
+  ON r.product_id IS NOT NULL AND r.recipe_type = 'retail'
  AND lower(replace(replace(trim(regexp_replace(r.recipe_product_name, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
      = lower(replace(replace(trim(regexp_replace(s.product, '\\s+', ' ')), '-', ' '), 'ё', 'е'))
 WHERE s.store_id IS NOT NULL

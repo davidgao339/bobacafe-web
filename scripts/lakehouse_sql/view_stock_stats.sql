@@ -25,8 +25,8 @@
 -- Sales consumption comes from view_pos_sales_resolved (the validated
 -- product_id bridge) — this also fixes the app's name-based salesRecipes drift
 -- hole: JS and SQL previously disagreed on case-drifted spellings.
--- Pairs never audited are absent (view_current_inventory requires a baseline);
--- the app keeps its tiny local fallback for those only.
+-- Unaudited pairs with movements receive a synthetic 'INIT' 0-count baseline
+-- in view_current_inventory; pairs with neither audits nor movements fall back to local JS.
 CREATE OR REPLACE VIEW inventory_tabular.view_stock_stats (
   store_id,
   store_code,
@@ -155,7 +155,7 @@ po_in AS (
   FROM workspace.inventory_tabular.fact_purchase_orders po
   JOIN workspace.inventory_tabular.fact_purchase_order_lines pol ON pol.po_id = po.po_id
   JOIN win ON win.store_id = po.store_id AND win.ingredient_id = pol.ingredient_id
-  WHERE po.status = 'received'
+  WHERE po.status IN ('received', 'partially_received')
     AND NOT (po.from_store_id IS NOT NULL AND po.to_store_id IS NOT NULL)
     AND COALESCE(po.received_date, '') > CAST(win.open_date AS STRING)
     AND COALESCE(po.received_date, '') <= CAST(win.close_date AS STRING)

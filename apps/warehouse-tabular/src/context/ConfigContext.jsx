@@ -1,6 +1,8 @@
 import { createContext, useContext, useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import { stores as STORES } from '@inventory/data/fakeData'
-import { fetchDatabricksSales, queryD1 } from '@inventory/services/api'
+import { fetchDatabricksSales } from '@inventory/services/api'
+// D1 retired — Lakehouse is the single source of truth; no-op stub disables all legacy D1 dual-writes.
+const queryD1 = () => Promise.resolve([])
 import { LH_PUSH, runDatabricksSql, esc, fetchLh, fetchCurrentInventory } from '../services/databricks'
 import { useCalcs } from '../hooks/useInventoryCalcs'
 import SyncErrorToast from '@inventory/components/SyncErrorToast'
@@ -244,28 +246,22 @@ export function ConfigProvider({ children }) {
       try {
         const token = settings?.token || ''
         const warehouseId = settings?.warehouseId || ''
-        const lhOrD1 = (qk, d1Fallback) =>
-          fetchLh(token, warehouseId, qk)
-            .then(coerceLhRows)
-            .catch(err => {
-              console.warn(`LH ${qk} load failed, falling back to D1:`, err)
-              return d1Fallback()
-            })
+        const lh = qk => fetchLh(token, warehouseId, qk).then(coerceLhRows)
 
         const [storesRes, aliasesRes, ingRes, recRes, recRetailRes, suppRes, txRes, posRes, linesRes, audHeadersRes, audCountsRes, payRes, prodRes] = await Promise.all([
-          lhOrD1('stores', () => queryD1('SELECT * FROM dim_stores ORDER BY store_id ASC')),
+          lh('stores'),
           Promise.resolve([]),
-          lhOrD1('ingredients', () => queryD1('SELECT ingredient_id AS id, ingredient_name AS name, unit, product_type AS productType, supplier_id AS supplierId, supplier_name AS supplierName, is_warehouse_only AS warehouseOnly, is_hidden AS hidden, cost_per_unit AS costPerUnit, last_purchase_cost AS lastPurchaseCost, wac_cost_30d AS wacCost30d FROM dim_ingredients')),
-          lhOrD1('recipes', () => queryD1("SELECT recipe_product_name, ingredient_id, amount_per_serving FROM fact_recipe_ingredients WHERE recipe_type = 'production'").catch(() => [])),
-          lhOrD1('recipesRetail', () => queryD1("SELECT recipe_product_name, ingredient_id, amount_per_serving FROM fact_recipe_ingredients WHERE recipe_type = 'retail'").catch(() => [])),
-          lhOrD1('suppliers', () => queryD1('SELECT * FROM suppliers')),
-          lhOrD1('transactions', () => queryD1('SELECT transaction_id AS id, store_id AS storeId, store_code AS storeCode, transaction_date AS date, transaction_timestamp AS timestamp, transaction_type AS type, ingredient_id AS ingredientId, ingredient_name AS ingredientName, quantity, po_id AS poId, reason FROM fact_inventory_transactions ORDER BY transaction_date DESC, transaction_timestamp DESC')),
-          lhOrD1('purchaseOrders', () => queryD1('SELECT * FROM fact_purchase_orders ORDER BY po_id DESC')),
-          lhOrD1('poLines', () => queryD1('SELECT * FROM fact_purchase_order_lines ORDER BY po_id, line_index ASC')),
-          lhOrD1('auditHeaders', () => queryD1('SELECT audit_id AS id, store_id AS storeId, store_code AS storeCode, audit_date AS date, audit_timestamp AS timestamp, status FROM fact_audit_headers ORDER BY audit_date DESC, audit_timestamp DESC')),
-          lhOrD1('auditCounts', () => queryD1('SELECT audit_id, ingredient_id, count_quantity FROM fact_audit_counts')),
-          lhOrD1('cookUnitPay', () => queryD1('SELECT product_name, pay_rate FROM dim_cook_unit_pay').catch(() => [])),
-          fetchLh(token, warehouseId, 'dimProduct').then(coerceLhRows).catch(() => []),
+          lh('ingredients'),
+          lh('recipes').catch(() => []),
+          lh('recipesRetail').catch(() => []),
+          lh('suppliers'),
+          lh('transactions'),
+          lh('purchaseOrders'),
+          lh('poLines'),
+          lh('auditHeaders'),
+          lh('auditCounts'),
+          lh('cookUnitPay').catch(() => []),
+          lh('dimProduct').catch(() => []),
         ])
 
         const CANONICAL_UI_STORE_NAMES = {
@@ -1298,15 +1294,12 @@ export function ConfigProvider({ children }) {
       const numRate = parseFloat(rate)
       if (!isNaN(numRate) && numRate >= 0) {
         nextUnitPay[productName] = numRate
-        queryD1("INSERT OR REPLACE INTO dim_cook_unit_pay (product_name, pay_rate) VALUES (?, ?)", [productName, numRate]).catch(console.error)
         lhPush(settingsRef.current, [LH_PUSH.cookPay(productName, numRate)])
       } else {
         delete nextUnitPay[productName]
-        queryD1("DELETE FROM dim_cook_unit_pay WHERE product_name = ?", [productName]).catch(console.error)
         lhPush(settingsRef.current, [LH_PUSH.cookPay(productName, null)])
       }
       saveToStorage(COOK_UNIT_PAY_KEY, nextUnitPay)
-      queryD1("INSERT OR REPLACE INTO settings (key, value) VALUES ('cook_unit_pay', ?)", [JSON.stringify(nextUnitPay)]).catch(console.error)
       return {
         ...prev,
         unitPay: nextUnitPay
@@ -1317,7 +1310,6 @@ export function ConfigProvider({ children }) {
   const addSupplier = useCallback((name) => {
     setConfigState(prev => {
       const id = prev._nextSupplierId ?? 1
-      queryD1(`INSERT INTO suppliers (id, name) VALUES (?, ?)`, [id, name]).catch(console.error)
       return {
         ...prev,
         suppliers: [...(prev.suppliers ?? []), { id, name }],
@@ -1327,8 +1319,6 @@ export function ConfigProvider({ children }) {
   }, [])
 
   const updateSupplier = useCallback((id, name) => {
-    queryD1(`UPDATE suppliers SET name = ? WHERE id = ?`, [name, id]).catch(console.error)
-    queryD1(`UPDATE dim_ingredients SET supplier_name = ? WHERE supplier_id = ?`, [name, id]).catch(console.error)
     lhPush(settingsRef.current, [LH_PUSH.upd('dim_ingredients', `supplier_name = '${esc(name)}'`, `supplier_id = ${Number(id)}`)])
     setConfigState(prev => ({
       ...prev,
@@ -1338,9 +1328,6 @@ export function ConfigProvider({ children }) {
   }, [])
 
   const deleteSupplier = useCallback((id) => {
-    queryD1(`DELETE FROM suppliers WHERE id = ?`, [id]).catch(console.error)
-    queryD1(`UPDATE ingredients SET supplierId = NULL WHERE supplierId = ?`, [id]).catch(console.error)
-    queryD1(`UPDATE dim_ingredients SET supplier_id = NULL, supplier_name = NULL WHERE supplier_id = ?`, [id]).catch(console.error)
     lhPush(settingsRef.current, [LH_PUSH.upd('dim_ingredients', `supplier_id = NULL, supplier_name = NULL`, `supplier_id = ${Number(id)}`)])
     setConfigState(prev => ({
       ...prev,
