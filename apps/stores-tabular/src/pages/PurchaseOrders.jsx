@@ -6,6 +6,7 @@ import { useLanguage } from '../context/LanguageContext'
 
 import DraftForm from '../components/PurchaseOrders/DraftForm'
 import OzonMatcher from '../components/PurchaseOrders/OzonMatcher'
+import DqWarningBanner from '@inventory/components/DqWarningBanner'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`
 
@@ -355,7 +356,7 @@ ${pagesHtml}
 }
 
 export default function PurchaseOrders({ initialCreate }) {
-  const { config, data, allData, addPurchaseOrder, updatePurchaseOrder, deletePurchaseOrder, revertPoToSent, updatePoReceivedDate, addTransaction, stores, selectedStore } = useConfig()
+  const { config, data, allData, addPurchaseOrder, updatePurchaseOrder, deletePurchaseOrder, revertPoToSent, updatePoReceivedDate, addTransaction, stores, selectedStore, selectedStoreCode, lhStatsLoaded, lhDqIssues } = useConfig()
   const { getOrderQty } = useCalcs()
   const { t } = useLanguage()
 
@@ -686,6 +687,8 @@ export default function PurchaseOrders({ initialCreate }) {
         )}
       </div>
 
+      <DqWarningBanner issues={lhDqIssues} storeCode={selectedStoreCode} />
+
       {creating && (
         <DraftForm
           title={t('po.newPOTitle', { id: nextId })}
@@ -695,6 +698,7 @@ export default function PurchaseOrders({ initialCreate }) {
           stores={['Warehouse', ...stores]}
           initialStore={initialCreate?.store || selectedStore || stores?.[0]}
           autoApplySuggested={!!initialCreate}
+          statsLoading={!lhStatsLoaded}
           onSave={handleCreate}
           onCancel={() => setCreating(false)}
         />

@@ -1,31 +1,11 @@
--- view_ledger_daily — the Daily ledger at DAY grain, ready to render.
+-- view_ledger_daily — the Daily ledger at DAY grain (Layer 2).
+-- Reads directly from Layer 1 primitives (view_pos_sales_resolved + view_inventory_movements)
+-- plus audit/dim tables — zero intermediate wrapper views.
+--
 -- One row per store × ingredient × date since that pair's anchor audit
--- (rn=2, fallback rn=1 — same rule as view_inventory_events_last_audit,
--- which this view composes; single source of truth for the event stream).
---
--- Replaces ~120 lines of client-side day-bucketing / running-balance /
--- day-aggregation in stores-tabular Ledger.jsx, and lets the app fetch one
--- ingredient's rows instead of a whole store's event stream.
---
--- Semantics mirror Ledger.jsx exactly:
---   day_usage        = net POS sales (sales minus returns) + production usage (negative production tx)
---   day_received     = PO receipts + transfer-in + adjustments (any sign)
---                      + production yield (positive production tx)
---   day_transfer_in  = transfer-in legs (also counted in day_received)
---   day_transfer_out = transfer-out legs (NOT in usage/received)
---   audit_adj        = counted − running balance at each audit that day
---                      (the anchor audit contributes 0)
---   ending_balance   = anchor_count + cumulative deltas through end of day
---   details_json     = event lines for the expandable day row, time-ordered:
---     {kind: sale|return|po|transfer-in|transfer-out|adjustment|
---            production-yield|production-usage|audit,
---      time, product, sold_qty, consumed, qty, po_id, audit_count, adj, is_anchor}
---
--- Design note: every balance figure is an ADDITIVE aggregate (SUM of deltas),
--- never a per-row value picked by ROW_NUMBER — bronze contains exact-duplicate
--- sale rows (same item twice in one order), and picking a row's cumulative
--- value can silently drop its twin's delta.
--- A day with no events produces no row — the app adds the empty "today" row.
+-- (rn=2, fallback rn=1, or synthetic 'INIT' 0-count anchor for unaudited pairs with movements).
+-- Audit timestamps are normalized to naive Moscow time (Europe/Moscow), matching
+-- view_inventory_summary so ending_balance always agrees 100% with current_on_hand.
 CREATE OR REPLACE VIEW inventory_tabular.view_ledger_daily (
   store_id,
   store_code,
@@ -44,24 +24,118 @@ CREATE OR REPLACE VIEW inventory_tabular.view_ledger_daily (
   ending_balance,
   details_json)
 WITH SCHEMA COMPENSATION
-AS WITH ev AS (
-  SELECT store_id, store_code, store_name, ingredient_id, ingredient_name, unit,
-         source, event_ts, CAST(date AS DATE) AS d, qty_change, audit_count, audit_id,
-         po_id, product, qty_units, order_number, transaction_type
-  FROM workspace.inventory_tabular.view_inventory_events_last_audit
+AS WITH latest_audit AS (
+  SELECT c.store_id, c.ingredient_id, c.audit_id, c.audit_date, c.count_quantity,
+         CASE
+           WHEN h.audit_timestamp LIKE '%Z'
+             THEN CAST(h.audit_timestamp AS TIMESTAMP) + INTERVAL 3 HOURS
+           WHEN try_cast(h.audit_timestamp AS TIMESTAMP) IS NOT NULL
+             THEN CAST(h.audit_timestamp AS TIMESTAMP)
+           ELSE CAST(concat(c.audit_date, 'T23:59:59') AS TIMESTAMP)
+         END AS cut_ts
+  FROM workspace.inventory_tabular.fact_audit_counts c
+  JOIN workspace.inventory_tabular.fact_audit_headers h ON h.audit_id = c.audit_id
+  WHERE h.status = 'approved'
 ),
--- The anchor audit = the earliest audit row in the stream (the view emits
--- exactly the anchor + the last audit).
+anchor_ranked AS (
+  SELECT store_id, ingredient_id, audit_id, count_quantity AS audit_count, cut_ts AS event_ts,
+         ROW_NUMBER() OVER (
+           PARTITION BY store_id, ingredient_id
+           ORDER BY audit_date DESC, cut_ts DESC, audit_id DESC
+         ) AS rn
+  FROM latest_audit
+),
+anchor_last AS (
+  SELECT store_id, ingredient_id, audit_id, audit_count, event_ts
+  FROM anchor_ranked WHERE rn = 1
+),
+anchor_picked AS (
+  SELECT store_id, ingredient_id, audit_id, audit_count, event_ts
+  FROM anchor_ranked WHERE rn = 2
+  UNION ALL
+  SELECT a1.store_id, a1.ingredient_id, a1.audit_id, a1.audit_count, a1.event_ts
+  FROM anchor_ranked a1
+  WHERE a1.rn = 1
+    AND NOT EXISTS (SELECT 1 FROM anchor_ranked a2
+                    WHERE a2.store_id = a1.store_id
+                      AND a2.ingredient_id = a1.ingredient_id
+                      AND a2.rn = 2)
+),
+pos AS (
+  SELECT store_id, ingredient_id, event_ts,
+         -consumed_qty AS qty_change,
+         product, qty_units,
+         (consumed_qty < 0) AS is_return,
+         order_number,
+         CASE WHEN consumed_qty < 0 THEN 'return' ELSE 'sale' END AS transaction_type
+  FROM workspace.inventory_tabular.view_pos_sales_resolved
+),
+unaudited_pairs AS (
+  SELECT store_id, ingredient_id, MIN(event_ts) - INTERVAL 1 SECOND AS event_ts
+  FROM (
+    SELECT store_id, ingredient_id, event_ts FROM pos
+    UNION ALL
+    SELECT store_id, ingredient_id, event_ts FROM workspace.inventory_tabular.view_inventory_movements
+  ) m
+  WHERE store_id IS NOT NULL AND ingredient_id IS NOT NULL AND event_ts IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM anchor_picked a
+      WHERE a.store_id = m.store_id AND a.ingredient_id = m.ingredient_id
+    )
+  GROUP BY store_id, ingredient_id
+),
+anchor_effective AS (
+  SELECT store_id, ingredient_id, audit_id, audit_count, event_ts, 'approved' AS transaction_type
+  FROM anchor_picked
+  UNION ALL
+  SELECT store_id, ingredient_id, 'INIT' AS audit_id, CAST(0.0 AS DOUBLE) AS audit_count, event_ts, 'baseline' AS transaction_type
+  FROM unaudited_pairs
+),
+events AS (
+  SELECT a.store_id, a.ingredient_id, a.event_ts, 'audit' AS source,
+         CAST(NULL AS DOUBLE) AS qty_change, a.audit_count, a.audit_id,
+         CAST(NULL AS STRING) AS po_id, CAST(NULL AS STRING) AS product,
+         CAST(NULL AS DOUBLE) AS qty_units, CAST(NULL AS STRING) AS order_number, a.transaction_type
+  FROM anchor_effective a
+  UNION ALL
+  SELECT l.store_id, l.ingredient_id,
+         CASE WHEN l.event_ts > a.event_ts THEN l.event_ts ELSE a.event_ts + INTERVAL 1 SECOND END AS event_ts,
+         'audit' AS source,
+         CAST(NULL AS DOUBLE) AS qty_change, l.audit_count, l.audit_id,
+         CAST(NULL AS STRING) AS po_id, CAST(NULL AS STRING) AS product,
+         CAST(NULL AS DOUBLE) AS qty_units, CAST(NULL AS STRING) AS order_number, 'approved' AS transaction_type
+  FROM anchor_last l
+  JOIN anchor_effective a ON a.store_id = l.store_id AND a.ingredient_id = l.ingredient_id AND a.audit_id != l.audit_id
+  UNION ALL
+  SELECT p.store_id, p.ingredient_id, p.event_ts,
+         CASE WHEN p.is_return THEN 'pos_return' ELSE 'pos_sale' END,
+         p.qty_change,
+         CAST(NULL AS DOUBLE), CAST(NULL AS STRING), CAST(NULL AS STRING), p.product, p.qty_units, CAST(p.order_number AS STRING), p.transaction_type
+  FROM pos p
+  JOIN anchor_effective a ON a.store_id = p.store_id AND a.ingredient_id = p.ingredient_id AND p.event_ts > a.event_ts
+  UNION ALL
+  SELECT m.store_id, m.ingredient_id, m.event_ts, m.source, m.qty_change,
+         CAST(NULL AS DOUBLE), CAST(NULL AS STRING), m.po_id,
+         CAST(NULL AS STRING), CAST(NULL AS DOUBLE), CAST(NULL AS STRING), m.transaction_type
+  FROM workspace.inventory_tabular.view_inventory_movements m
+  JOIN anchor_effective a ON a.store_id = m.store_id AND a.ingredient_id = m.ingredient_id AND m.event_ts > a.event_ts
+),
+ev AS (
+  SELECT s.store_id, s.store_code, s.store_name,
+         e.ingredient_id, i.ingredient_name, i.unit,
+         e.source, e.event_ts, CAST(e.event_ts AS DATE) AS d,
+         e.qty_change, e.audit_count, e.audit_id,
+         e.po_id, e.product, e.qty_units, e.order_number, e.transaction_type
+  FROM events e
+  JOIN workspace.inventory_tabular.dim_stores s ON s.store_id = e.store_id
+  JOIN workspace.inventory_tabular.dim_ingredients i ON i.ingredient_id = e.ingredient_id
+),
 anchor AS (
   SELECT store_id, ingredient_id, event_ts AS anchor_ts, audit_count AS anchor_count,
          CAST(event_ts AS DATE) AS anchor_date,
          ROW_NUMBER() OVER (PARTITION BY store_id, ingredient_id ORDER BY event_ts ASC, audit_id ASC) AS rn
   FROM ev WHERE source = 'audit'
 ),
--- Running balance BEFORE each row's own change. Audit rows carry a NULL
--- qty_change (SUM ignores them), so running_before at an audit row is the
--- pre-audit balance — its adjustment is count − running_before. Additive over
--- a row set: deterministic even with duplicate rows.
 pass1 AS (
   SELECT e.*, an.anchor_ts, an.anchor_count,
          an.anchor_count + COALESCE(SUM(COALESCE(e.qty_change, 0)) OVER (
@@ -91,8 +165,6 @@ day_agg AS (
   FROM pass1
   GROUP BY store_id, ingredient_id, d
 ),
--- Ending balance per day = anchor + cumulative deltas through that day.
--- Additive across day rows: duplicate rows are always counted exactly once.
 ending AS (
   SELECT dg.store_id, dg.ingredient_id, dg.d,
          ROUND(a.anchor_count + SUM(dg.day_delta) OVER (
@@ -138,4 +210,4 @@ FROM (SELECT DISTINCT store_id, store_code, store_name, ingredient_id, ingredien
 JOIN anchor a ON a.store_id = p.store_id AND a.ingredient_id = p.ingredient_id AND a.rn = 1
 JOIN day_agg  dg ON dg.store_id = p.store_id AND dg.ingredient_id = p.ingredient_id AND dg.d = p.d
 JOIN ending   e  ON e.store_id = p.store_id AND e.ingredient_id = p.ingredient_id AND e.d = p.d
-JOIN details  dt ON dt.store_id = p.store_id AND dt.ingredient_id = p.ingredient_id AND dt.d = p.d
+JOIN details  dt ON dt.store_id = p.store_id AND dt.ingredient_id = p.ingredient_id AND dt.d = p.d;

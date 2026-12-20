@@ -33,7 +33,8 @@ export function useCalcs() {
       for (const [stName, stRows] of Object.entries(lhStats)) {
         if (stName === 'Warehouse') continue
         const row = stRows?.[id]
-        if (row?.daily_avg != null) total += Math.max(0, num(row.daily_avg))
+        if (row?.consumed_14d != null) total += Math.max(0, num(row.consumed_14d) / 14)
+        else if (row?.daily_avg != null) total += Math.max(0, num(row.daily_avg))
       }
       return total
     }
@@ -56,14 +57,18 @@ export function useCalcs() {
       return s?.current_on_hand != null ? r1(num(s.current_on_hand)) : 0
     }
 
-    const getDailyAvg = (store, id) => {
+    const getDailyAvgExact = (store, id) => {
       const s = stats(store, id)
-      const direct = s?.daily_avg != null ? Math.max(0, num(s.daily_avg)) : 0
-      if (store === 'Warehouse') return r1(Math.max(direct, sumStoreDailyAvg(id)))
-      return r1(direct)
+      const direct = s?.consumed_14d != null
+        ? Math.max(0, num(s.consumed_14d) / 14)
+        : (s?.daily_avg != null ? Math.max(0, num(s.daily_avg)) : 0)
+      if (store === 'Warehouse') return Math.max(direct, sumStoreDailyAvg(id))
+      return direct
     }
 
-    const getConsumed7d = (store, id) => r1(getDailyAvg(store, id) * 7)
+    const getDailyAvg = (store, id) => r1(getDailyAvgExact(store, id))
+
+    const getConsumed7d = (store, id) => r1(getDailyAvgExact(store, id) * 7)
     const getSalesConsumption = (store, id) => r1(num(stats(store, id)?.sales_consumption_window))
     const getDirectConsumption = (store, id) => r1(num(stats(store, id)?.direct_consumption_window))
     const getAdjDelta = (store, id) => r1(num(stats(store, id)?.adj_delta_window))
@@ -74,7 +79,7 @@ export function useCalcs() {
       if (store !== 'Warehouse' && days === 14 && bufferPct === 5 && s?.order_qty_raw != null) {
         return roundOrderQty(num(s.order_qty_raw), ing)
       }
-      const daily = getDailyAvg(store, id)
+      const daily = getDailyAvgExact(store, id)
       const consumedPeriod = (store !== 'Warehouse' && days === 14 && s?.consumed_14d != null)
         ? num(s.consumed_14d)
         : daily * days

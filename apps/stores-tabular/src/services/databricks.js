@@ -72,16 +72,31 @@ export function fetchLedgerDaily(token, warehouseId, storeCode) {
   return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
 }
 
-// Per store × ingredient stock stats (view_stock_stats) — PO suggestions,
-// daily averages, sparklines and variance windows without client-side loops.
-export function fetchStockStats(token, warehouseId) {
+// Single flat fetch for ALL stores × ingredients (on-hand, 14d consumption,
+// sparklines, variance windows, order_qty_raw) from view_inventory_summary.
+export function fetchInventorySummary(token, warehouseId) {
   const statement = `
-    SELECT store_id, store_code, store_name, ingredient_id, ingredient_name, unit,
-           last_audit_date, last_audit_count, prev_audit_date, prev_audit_count,
-           current_on_hand, consumed_14d, daily_avg, consumed_daily_14d,
+    SELECT store_id, store_code, store_name, ingredient_id, ingredient_name, unit, item_class,
+           last_audit_id, CAST(last_audit_date AS STRING) AS last_audit_date,
+           last_audit_count, last_audit_count AS audit_quantity,
+           CAST(prev_audit_date AS STRING) AS prev_audit_date, prev_audit_count,
+           pos_consumption_since_audit, po_receipts_since_audit,
+           current_on_hand, CAST(current_on_hand_as_of_date AS STRING) AS current_on_hand_as_of_date,
+           consumed_14d, daily_avg, consumed_daily_14d,
            sales_consumption_window, direct_consumption_window, adj_delta_window,
+           transfer_net_window, po_in_window, expected_at_audit,
            actual_consumed, unexplained_variance, variance_pct, order_qty_raw
-    FROM workspace.inventory_tabular.view_stock_stats
+    FROM workspace.inventory_tabular.view_inventory_summary
+  `
+  return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
+}
+
+// 1-stop Data Quality alarms (unmapped POS, duplicate recipes/products, audit anomalies).
+export function fetchInventoryDq(token, warehouseId) {
+  const statement = `
+    SELECT issue_type, severity, entity_name, detail, metric_value, store_code, last_seen_date
+    FROM workspace.inventory_tabular.view_inventory_dq
+    ORDER BY severity ASC, issue_type ASC, entity_name ASC
   `
   return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
 }
@@ -191,19 +206,4 @@ export const LH_PUSH = {
 
 export function fetchLh(token, warehouseId, queryKey) {
   return runDatabricksSql(token, warehouseId, LH_QUERIES[queryKey])
-}
-export function fetchCurrentInventory(token, warehouseId, storeCode) {
-  // No storeCode → all stores (view is small, ~1 row per store × ingredient pair);
-  // lets the app be view-prioritized for every store, not just the selected one.
-  // Echelon-enforced: view_store_stock carries only store-visible classes, never WHS.
-  const where = storeCode ? `WHERE store_code = '${storeCode}'` : ''
-  const statement = `
-    SELECT store_code, ingredient_id, ingredient_name, unit, item_class,
-           audit_quantity, last_audit_id, CAST(last_audit_date AS STRING) AS last_audit_date,
-           pos_consumption_since_audit, po_receipts_since_audit,
-           current_on_hand, CAST(current_on_hand_as_of_date AS STRING) AS current_on_hand_as_of_date
-    FROM workspace.inventory_tabular.view_store_stock
-    ${where}
-  `
-  return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
 }

@@ -3,7 +3,7 @@ import { stores as STORES } from '@inventory/data/fakeData'
 import { fetchDatabricksSales } from '@inventory/services/api'
 // D1 retired — Lakehouse is the single source of truth; no-op stub disables all legacy D1 dual-writes.
 const queryD1 = () => Promise.resolve([])
-import { fetchCurrentInventory, fetchLedgerDaily, fetchLh, fetchStockStats, LH_PUSH, runDatabricksSql, esc } from '../services/databricks'
+import { fetchInventoryDq, fetchInventorySummary, fetchLedgerDaily, fetchLh, LH_PUSH, runDatabricksSql, esc } from '../services/databricks'
 import { useCalcs } from '../hooks/useInventoryCalcs'
 import SyncErrorToast from '@inventory/components/SyncErrorToast'
 
@@ -232,14 +232,15 @@ export function ConfigProvider({ children }) {
   const [suppressedStores, setSuppressedStores] = useState([])
   // Stores app: the retail store this session operates as (never Warehouse/99)
   const [selectedStore, setSelectedStoreState] = useState(() => loadFromStorage('bobacafe_selected_store') || null)
-  // Lakehouse pull state: current balances from view_current_inventory — ALL
-  // stores in one fetch (~1 row per store × ingredient pair). Derived maps
-  // below make every estimateCurrentStock consumer view-prioritized.
-  const [lhAllRows, setLhAllRows] = useState(null)
-  // Stock stats from view_stock_stats (same single fetch pattern): per pair
-  // 7d consumption / daily avg / order suggestion / sparkline — replaces the
-  // sales×recipe JS loops in useInventoryCalcs consumers.
+  // Single Lakehouse pull from view_inventory_summary — derives BOTH store balances
+  // (filtered to store-visible classes, excluding WHS) AND stock stats from one query.
   const [lhStatsRows, setLhStatsRows] = useState(null)
+  const [lhDqIssues, setLhDqIssues] = useState([])
+  const lhAllRows = useMemo(() => {
+    if (!lhStatsRows) return null
+    const STORE_CLASSES = new Set(['finished', 'intermediate', 'store_only', 'dual_use'])
+    return lhStatsRows.filter(r => r.store_code !== 'WHS' && STORE_CLASSES.has(r.item_class))
+  }, [lhStatsRows])
   const setSelectedStore = useCallback((name) => {
     saveToStorage('bobacafe_selected_store', name)
     setSelectedStoreState(name)
@@ -643,12 +644,12 @@ export function ConfigProvider({ children }) {
         }))
       }
     }
-    fetchCurrentInventory(token, warehouseId)
-      .then(rows => { if (!cancelled) setLhAllRows(rows || []) })
-      .catch(err => reportViewErr('view_store_stock', err))
-    fetchStockStats(token, warehouseId)
+    fetchInventorySummary(token, warehouseId)
       .then(rows => { if (!cancelled) setLhStatsRows(rows || []) })
-      .catch(err => reportViewErr('view_stock_stats', err))
+      .catch(err => reportViewErr('view_inventory_summary', err))
+    fetchInventoryDq(token, warehouseId)
+      .then(rows => { if (!cancelled) setLhDqIssues(rows || []) })
+      .catch(() => {})
     return () => { cancelled = true }
   }, [settings?.token, settings?.warehouseId, lhRefreshTick, refreshLhViews])
 
@@ -1115,71 +1116,11 @@ export function ConfigProvider({ children }) {
       queryD1(`UPDATE purchase_orders SET status = ?, receivedAt = ?, createdDate = ?, sentDate = ?, fromLocation = ?, toLocation = ?, lines = ? WHERE id = ?`, 
         [updatedPo.status, updatedPo.receivedAt || null, updatedPo.createdDate || null, updatedPo.sentDate || null, updatedPo.fromLocation || null, updatedPo.toLocation || null, JSON.stringify({ regular: updatedPo.lines || [], custom: updatedPo.customLines || [] }), id]).catch(console.error)
 
-      // 4. Handle transfer transactions (delete by po_id atomically before inserting)
-      let newTxns = prev.transactions
-      let nextTxId = prev._nextTxId
-
-      if (po.status === 'received' || updatedPo.status === 'received') {
-        const wasTransfer = po.fromLocation && po.toLocation
-        if (wasTransfer || isTransfer) {
-          const delFactTx = queryD1(`DELETE FROM fact_inventory_transactions WHERE po_id = ?`, [id])
-          const delLegacyTx = queryD1(`DELETE FROM transactions WHERE poId = ?`, [id])
-          const lhTxStmts = [LH_PUSH.del('fact_inventory_transactions', `po_id = '${esc(id)}'`)]
-          const txRowsToInsert = []
-
-          newTxns = newTxns.filter(t => t.poId !== id)
-
-          if (isTransfer) {
-            updatedPo.lines.forEach(l => {
-              const qty = l.received ?? l.ordered
-              if (qty > 0) {
-                const tx1Id = `T-${String(nextTxId++).padStart(3, '0')}`
-                const tx2Id = `T-${String(nextTxId++).padStart(3, '0')}`
-                const nowIso = new Date().toISOString()
-                const rDate = updatedPo.receivedDate || nowIso.slice(0, 10)
-                const fromId = resolveStoreId(updatedPo.fromLocation)
-                const toId = resolveStoreId(updatedPo.toLocation)
-
-                const tx1 = { id: tx1Id, ingredientId: l.ingredientId, store: updatedPo.fromLocation, storeId: fromId, date: rDate, type: 'adjustment', quantity: -qty, poId: id, timestamp: nowIso }
-                const tx2 = { id: tx2Id, ingredientId: l.ingredientId, store: updatedPo.toLocation, storeId: toId, date: rDate, type: 'adjustment', quantity: qty, poId: id, timestamp: nowIso }
-
-                txRowsToInsert.push(
-                  { tx: tx1, sId: fromId, name: l.name || '' },
-                  { tx: tx2, sId: toId, name: l.name || '' }
-                )
-                lhTxStmts.push(
-                  LH_PUSH.tx({ id: tx1.id, storeId: fromId, storeCode: resolveStoreCode(fromId), date: tx1.date, ts: tx1.timestamp, type: tx1.type, ingredientId: tx1.ingredientId, ingredientName: l.name || '', qty: tx1.quantity, poId: tx1.poId }),
-                  LH_PUSH.tx({ id: tx2.id, storeId: toId, storeCode: resolveStoreCode(toId), date: tx2.date, ts: tx2.timestamp, type: tx2.type, ingredientId: tx2.ingredientId, ingredientName: l.name || '', qty: tx2.quantity, poId: tx2.poId })
-                )
-
-                newTxns.push(tx1, tx2)
-              }
-            })
-          }
-
-          delFactTx.then(() => {
-            txRowsToInsert.forEach(({ tx, sId, name }) => {
-              queryD1(`INSERT INTO fact_inventory_transactions (transaction_id, store_id, store_code, transaction_date, transaction_timestamp, transaction_type, ingredient_id, ingredient_name, quantity, po_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [tx.id, sId, resolveStoreCode(sId), tx.date, tx.timestamp, tx.type, tx.ingredientId, name, tx.quantity, tx.poId]).catch(console.error)
-            })
-          }).catch(console.error)
-
-          delLegacyTx.then(() => {
-            txRowsToInsert.forEach(({ tx }) => {
-              queryD1(`INSERT INTO transactions (id, store, date, type, ingredientId, quantity, poId, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                [tx.id, tx.store, tx.date, tx.type, tx.ingredientId, tx.quantity, tx.poId, tx.timestamp]).catch(console.error)
-            })
-          }).catch(console.error)
-
-          lhPush(settings, lhTxStmts)
-        }
-      }
-
+      // 4. Transfers now derive directly from fact_purchase_orders + fact_purchase_order_lines
+      // in view_inventory_movements — no shadow rows written to fact_inventory_transactions.
       return {
         ...prev,
         purchaseOrders: prev.purchaseOrders.map(p => p.id === id ? updatedPo : p),
-        transactions: newTxns,
-        _nextTxId: nextTxId,
       }
     })
   }, [config.ingredients, resolveStoreId, resolveStoreCode])
@@ -1346,13 +1287,15 @@ export function ConfigProvider({ children }) {
         for (const ing of next.ingredients) {
           const oldIng = prev.ingredients.find(i => i.id === ing.id)
           if (!oldIng || JSON.stringify(oldIng) !== JSON.stringify(ing)) {
+            const resolvedClass = ing.itemClass || (ing.warehouseOnly ? 'whs_only' : 'store_only')
+            const enrichedIng = { ...ing, itemClass: resolvedClass, warehouseOnly: resolvedClass === 'whs_only' }
             queryD1(
               `INSERT OR REPLACE INTO dim_ingredients (ingredient_id, ingredient_name, unit, product_type, supplier_id, supplier_name, is_warehouse_only, is_hidden, cost_per_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              [ing.id, ing.name, ing.unit, ing.productType || null, ing.supplierId || null, ing.supplierName || null, ing.warehouseOnly ? 1 : 0, ing.hidden ? 1 : 0, ing.costPerUnit || null]
+              [enrichedIng.id, enrichedIng.name, enrichedIng.unit, enrichedIng.productType || null, enrichedIng.supplierId || null, enrichedIng.supplierName || null, enrichedIng.warehouseOnly ? 1 : 0, enrichedIng.hidden ? 1 : 0, enrichedIng.costPerUnit || null]
             ).catch(console.error)
             queryD1(`INSERT OR REPLACE INTO ingredients (id, name, unit, productType, supplierId, hidden, warehouseOnly) VALUES (?, ?, ?, ?, ?, ?, ?)`, 
-              [ing.id, ing.name, ing.unit, ing.productType || null, ing.supplierId || null, ing.hidden ? 1 : 0, ing.warehouseOnly ? 1 : 0]).catch(console.error)
-            lhPush(curSettings, [LH_PUSH.ingredient(ing)])
+              [enrichedIng.id, enrichedIng.name, enrichedIng.unit, enrichedIng.productType || null, enrichedIng.supplierId || null, enrichedIng.hidden ? 1 : 0, enrichedIng.warehouseOnly ? 1 : 0]).catch(console.error)
+            lhPush(curSettings, [LH_PUSH.ingredient(enrichedIng)])
           }
         }
         const nextIds = new Set(next.ingredients.map(i => i.id))
@@ -1362,6 +1305,17 @@ export function ConfigProvider({ children }) {
             lhPush(curSettings, [LH_PUSH.del('dim_ingredients', `ingredient_id = ${oldIng.id}`)])
             queryD1(`DELETE FROM ingredients WHERE id = ?`, [oldIng.id]).catch(console.error)
           }
+        }
+        if (next.allIngredients === prev.allIngredients && Array.isArray(prev.allIngredients)) {
+          const byId = new Map(next.ingredients.map(i => [i.id, i]))
+          const deletedIds = new Set(prev.ingredients.filter(i => !nextIds.has(i.id)).map(i => i.id))
+          const mergedAll = prev.allIngredients
+            .filter(i => !deletedIds.has(i.id))
+            .map(i => byId.get(i.id) || i)
+          for (const ing of next.ingredients) {
+            if (!mergedAll.some(x => x.id === ing.id)) mergedAll.push(ing)
+          }
+          return { ...next, allIngredients: mergedAll }
         }
       }
       
@@ -1706,7 +1660,7 @@ export function ConfigProvider({ children }) {
       sales, posWaste, usingLiveData, salesCache, clearSalesCache,
       stores, visibleStores, suppressedStores, selectedStore, setSelectedStore, selectedStoreCode, toggleStoreVisibility: () => {},
       settings, saveSettings, updateOzonMapping, refreshSales,
-      lhBalances, lhBalancesByStore, lhStats, lhLedgerCache, refreshLedgerStore, refreshLhViews, lhConnected: Boolean(lhAllRows || lhStatsRows),
+      lhBalances, lhBalancesByStore, lhStats, lhStatsLoaded: lhStatsRows !== null, lhDqIssues, lhLedgerCache, refreshLedgerStore, refreshLhViews, lhConnected: Boolean(lhAllRows || lhStatsRows),
       dataSource: 'lakehouse',
       reportFrom, reportTo,
       exportConfig, importConfig,

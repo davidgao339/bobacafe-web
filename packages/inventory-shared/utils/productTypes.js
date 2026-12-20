@@ -358,3 +358,17 @@ export function roundOrderQty(rawNeeded, ingredient) {
   if (step <= 1) return Math.ceil(rawNeeded)
   return Math.ceil(rawNeeded / step) * step
 }
+
+// Two-echelon item_class catalog (drives visibility across WHS, Stores, Recipes, Audits)
+export const ITEM_CLASSES = [
+  { id: 'store_only',   nameRu: 'Только точки',  nameEn: 'Stores only' },
+  { id: 'whs_only',     nameRu: 'Только склад',  nameEn: 'WHS only' },
+  { id: 'dual_use',     nameRu: 'Склад + точки', nameEn: 'WHS + Stores' },
+  { id: 'intermediate', nameRu: 'Полуфабрикат',  nameEn: 'Intermediate' },
+  { id: 'finished',     nameRu: 'Готовый (POS)', nameEn: 'Finished (POS)' },
+]
+
+export function effectiveItemClass(ing) {
+  if (ing?.itemClass) return ing.itemClass
+  return ing?.warehouseOnly ? 'whs_only' : 'store_only'
+}

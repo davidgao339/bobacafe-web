@@ -3,7 +3,7 @@ import { stores as STORES } from '@inventory/data/fakeData'
 import { fetchDatabricksSales } from '@inventory/services/api'
 // D1 retired — Lakehouse is the single source of truth; no-op stub disables all legacy D1 dual-writes.
 const queryD1 = () => Promise.resolve([])
-import { LH_PUSH, runDatabricksSql, esc, fetchLh, fetchCurrentInventory, fetchLedgerDaily, fetchStockStats } from '../services/databricks'
+import { LH_PUSH, runDatabricksSql, esc, fetchLh, fetchInventoryDq, fetchInventorySummary, fetchLedgerDaily } from '../services/databricks'
 import { useCalcs } from '../hooks/useInventoryCalcs'
 import SyncErrorToast from '@inventory/components/SyncErrorToast'
 
@@ -517,9 +517,14 @@ export function ConfigProvider({ children }) {
     loadFromLh()
   }, [])
 
-  // ─── WHS on-hand & store stats pull: view-prioritized estimates & PO recs ──
-  const [lhAllRows, setLhAllRows] = useState(null)
+  // ─── Single Lakehouse pull from view_inventory_summary (WHS + all stores) ──
   const [lhStatsRows, setLhStatsRows] = useState(null)
+  const [lhDqIssues, setLhDqIssues] = useState([])
+  const lhAllRows = useMemo(() => {
+    if (!lhStatsRows) return null
+    const WHS_CLASSES = new Set(['whs_only', 'dual_use', 'intermediate', 'finished'])
+    return lhStatsRows.filter(r => r.store_code === 'WHS' && WHS_CLASSES.has(r.item_class))
+  }, [lhStatsRows])
   const [lhRefreshTick, setLhRefreshTick] = useState(0)
   const refreshLhViews = useCallback(() => setLhRefreshTick(n => n + 1), [])
   useEffect(() => {
@@ -547,12 +552,12 @@ export function ConfigProvider({ children }) {
         }))
       }
     }
-    fetchCurrentInventory(token, warehouseId)
-      .then(rows => { if (!cancelled) setLhAllRows(rows || []) })
-      .catch(err => reportViewErr('view_whs_stock', err))
-    fetchStockStats(token, warehouseId)
+    fetchInventorySummary(token, warehouseId)
       .then(rows => { if (!cancelled) setLhStatsRows(rows || []) })
-      .catch(err => reportViewErr('view_stock_stats', err))
+      .catch(err => reportViewErr('view_inventory_summary', err))
+    fetchInventoryDq(token, warehouseId)
+      .then(rows => { if (!cancelled) setLhDqIssues(rows || []) })
+      .catch(() => {})
     return () => { cancelled = true }
   }, [settings?.token, settings?.warehouseId, lhRefreshTick, refreshLhViews])
 
@@ -1082,71 +1087,11 @@ export function ConfigProvider({ children }) {
       queryD1(`UPDATE purchase_orders SET status = ?, receivedAt = ?, createdDate = ?, sentDate = ?, fromLocation = ?, toLocation = ?, lines = ? WHERE id = ?`, 
         [updatedPo.status, updatedPo.receivedAt || null, updatedPo.createdDate || null, updatedPo.sentDate || null, updatedPo.fromLocation || null, updatedPo.toLocation || null, JSON.stringify({ regular: updatedPo.lines || [], custom: updatedPo.customLines || [] }), id]).catch(console.error)
 
-      // 4. Handle transfer transactions (delete by po_id atomically before inserting)
-      let newTxns = prev.transactions
-      let nextTxId = prev._nextTxId
-
-      if (po.status === 'received' || po.status === 'partially_received' || updatedPo.status === 'received' || updatedPo.status === 'partially_received') {
-        const wasTransfer = po.fromLocation && po.toLocation
-        if (wasTransfer || isTransfer) {
-          const delFactTx = queryD1(`DELETE FROM fact_inventory_transactions WHERE po_id = ?`, [id])
-          const delLegacyTx = queryD1(`DELETE FROM transactions WHERE poId = ?`, [id])
-          const lhTxStmts = [LH_PUSH.del('fact_inventory_transactions', `po_id = '${esc(id)}'`)]
-          const txRowsToInsert = []
-
-          newTxns = newTxns.filter(t => t.poId !== id)
-
-          if (isTransfer) {
-            updatedPo.lines.forEach(l => {
-              const qty = updatedPo.status === 'partially_received' ? (Number(l.received) || 0) : (l.received ?? l.ordered)
-              if (qty > 0) {
-                const tx1Id = `T-${String(nextTxId++).padStart(3, '0')}`
-                const tx2Id = `T-${String(nextTxId++).padStart(3, '0')}`
-                const nowIso = new Date().toISOString()
-                const rDate = updatedPo.receivedDate || nowIso.slice(0, 10)
-                const fromId = resolveStoreId(updatedPo.fromLocation)
-                const toId = resolveStoreId(updatedPo.toLocation)
-
-                const tx1 = { id: tx1Id, ingredientId: l.ingredientId, store: updatedPo.fromLocation, storeId: fromId, date: rDate, type: 'adjustment', quantity: -qty, poId: id, timestamp: nowIso }
-                const tx2 = { id: tx2Id, ingredientId: l.ingredientId, store: updatedPo.toLocation, storeId: toId, date: rDate, type: 'adjustment', quantity: qty, poId: id, timestamp: nowIso }
-
-                txRowsToInsert.push(
-                  { tx: tx1, sId: fromId, name: l.name || '' },
-                  { tx: tx2, sId: toId, name: l.name || '' }
-                )
-                lhTxStmts.push(
-                  LH_PUSH.tx({ id: tx1.id, storeId: fromId, storeCode: resolveStoreCode(fromId), date: tx1.date, ts: tx1.timestamp, type: tx1.type, ingredientId: tx1.ingredientId, ingredientName: l.name || '', qty: tx1.quantity, poId: tx1.poId }),
-                  LH_PUSH.tx({ id: tx2.id, storeId: toId, storeCode: resolveStoreCode(toId), date: tx2.date, ts: tx2.timestamp, type: tx2.type, ingredientId: tx2.ingredientId, ingredientName: l.name || '', qty: tx2.quantity, poId: tx2.poId })
-                )
-
-                newTxns.push(tx1, tx2)
-              }
-            })
-          }
-
-          delFactTx.then(() => {
-            txRowsToInsert.forEach(({ tx, sId, name }) => {
-              queryD1(`INSERT INTO fact_inventory_transactions (transaction_id, store_id, store_code, transaction_date, transaction_timestamp, transaction_type, ingredient_id, ingredient_name, quantity, po_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [tx.id, sId, resolveStoreCode(sId), tx.date, tx.timestamp, tx.type, tx.ingredientId, name, tx.quantity, tx.poId]).catch(console.error)
-            })
-          }).catch(console.error)
-
-          delLegacyTx.then(() => {
-            txRowsToInsert.forEach(({ tx }) => {
-              queryD1(`INSERT INTO transactions (id, store, date, type, ingredientId, quantity, poId, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                [tx.id, tx.store, tx.date, tx.type, tx.ingredientId, tx.quantity, tx.poId, tx.timestamp]).catch(console.error)
-            })
-          }).catch(console.error)
-
-          lhPush(settingsRef.current, lhTxStmts)
-        }
-      }
-
+      // 4. Transfers now derive directly from fact_purchase_orders + fact_purchase_order_lines
+      // in view_inventory_movements — no shadow rows written to fact_inventory_transactions.
       return {
         ...prev,
         purchaseOrders: prev.purchaseOrders.map(p => p.id === id ? updatedPo : p),
-        transactions: newTxns,
-        _nextTxId: nextTxId,
       }
     })
   }, [config.ingredients, resolveStoreId, resolveStoreCode])
@@ -1274,11 +1219,9 @@ export function ConfigProvider({ children }) {
             const dimMatch = (next.dimProducts || []).find(p => p.productRu === ing.name)
               || (next.dimProducts || []).find(p => normNameKey(p.productRu) === normNameKey(ing.name) && p.isActive)
             const resolvedProductId = ing.productId ?? dimMatch?.productId ?? null
-            const isFinishedOrInter = ing.itemClass === 'finished' || ing.itemClass === 'intermediate' || ['mochi', 'pancakes', 'corndogs'].includes(ing.productType)
-            const resolvedItemClass = isFinishedOrInter
-              ? (ing.itemClass || 'finished')
-              : (ing.warehouseOnly ? 'whs_only' : 'store_only')
-            const enrichedIng = { ...ing, productId: resolvedProductId, itemClass: resolvedItemClass }
+            const rawItemClass = ing.itemClass || (ing.warehouseOnly ? 'whs_only' : 'store_only')
+            const resolvedItemClass = (rawItemClass === 'finished' && resolvedProductId == null) ? 'intermediate' : rawItemClass
+            const enrichedIng = { ...ing, productId: resolvedProductId, itemClass: resolvedItemClass, warehouseOnly: resolvedItemClass === 'whs_only' }
 
             // Write legacy `ingredients` FIRST (trigger fires), then upsert `dim_ingredients`
             // with ON CONFLICT DO UPDATE so cost_per_unit and last_purchase_* are preserved.
@@ -1614,7 +1557,7 @@ export function ConfigProvider({ children }) {
       sales, posWaste, usingLiveData, salesCache, clearSalesCache,
       stores, visibleStores, suppressedStores, toggleStoreVisibility: () => {},
       settings, saveSettings, updateOzonMapping, refreshSales,
-      lhBalancesByStore, lhStats, lhLedgerCache, refreshLedgerStore, refreshLhViews, lhConnected: Boolean(lhAllRows || lhStatsRows),
+      lhBalancesByStore, lhStats, lhStatsLoaded: lhStatsRows !== null, lhDqIssues, lhLedgerCache, refreshLedgerStore, refreshLhViews, lhConnected: Boolean(lhAllRows || lhStatsRows),
       reportFrom, reportTo,
       exportConfig, importConfig,
       addSupplier, updateSupplier, deleteSupplier,

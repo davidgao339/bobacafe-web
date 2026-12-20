@@ -3,7 +3,45 @@
 All notable changes to the Bobacafe inventory & PO suite are documented here.
 Format follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 
+## [1.2.0] - 2026-12-20
+
+**TL;DR:** Fixed every root cause behind wrong Purchase Orders (MSK vs. UTC audit cutoffs, missing corn dog trays, `partially_received` transfers, duplicate recipes/products), cut the Lakehouse from 15 tangled views down to 6 clean auto-deployed views, added a Variance tab + DQ warning banner + ingredient Scope (`item_class`) selector, and foolproofed the audit app with 1-audit-per-day enforcement, blind two-strike recount popups, and risk-gated manager approval.
+
+### Fixed
+- **Automatic corn dog tray depletion (`Подложка для корн-дога`, `id=95`):** Restored `packaging_ingredient_id = 95` on all 5 corn dog SKUs, corrected `id=95` `product_type` from `'corndogs'` to `'other'`, and updated `view_pos_sales_resolved.sql` so any `finished` item with `product_type = 'corndogs'` automatically depletes `1 × id=95` even when `packaging_ingredient_id` is `NULL` (prevents recurrence on newly added corn dog SKUs).
+- **Unmapped finished goods & catalog duplicates:** Linked `Моти клубника в белом шоколаде` (`id=183` → `finished`, `mochi`, `product_id = 446`) and `Корн-дог двойной сыр` (`id=187` → `product_id = 458`), deduplicated 22 duplicate retail rows in `fact_recipe_ingredients` (`pid = 70, 181, 366`), and deactivated all 6 duplicate active `dim_product` rows (`366, 435, 211, 294, 335, 445` → `0` remaining `duplicate_product` DQ alerts). Added `GROUP BY` deduplication inside `view_pos_sales_resolved.sql` so duplicate recipe rows can never double-count consumption again.
+- **UTC vs. MSK audit timestamp bug:** Standardized all audit, PO, and transaction timestamp cutoffs in `view_inventory_summary.sql`, `view_ledger_daily.sql`, and `view_inventory_movements.sql` to naive Moscow time (`Europe/Moscow`, shifting `...Z` UTC timestamps by `+3h`) to match SBIS POS `transactions.datetime`. Fixes systematic pre-audit sale double-subtraction across 12+ BON and 28+ RSQ items (eliminated phantom `Моти банан-шоколад` and `+1` pack inflation on `Газированная вода` / `Моти`).
+- **Missing `partially_received` & duplicate transfer transactions:** Switched `view_inventory_movements.sql` to derive all vendor PO receipts and inter-store transfers directly from `fact_purchase_orders` + `fact_purchase_order_lines` (ignoring shadow PO rows in `fact_inventory_transactions` while preserving `PROD-...` production batches and manual `ADJ-...` adjustments), and removed shadow transfer writes from `stores-tabular` and `warehouse-tabular` `ConfigContext.jsx`.
+- **PO DraftForm race & slow-mover precision:** Disabled `"Apply Suggested"` while `view_inventory_summary` is loading in both tabular apps, fixed `stores-tabular/DraftForm.jsx` to compute suggestions from `toLocation || store`, and removed premature 1-decimal `daily_avg` truncation in `useInventoryCalcs.jsx`.
+
+### Changed
+- **Pruned Lakehouse from 15 views → 6 core views (max depth = 2):**
+  - **Layer 1 (2 primitives):** `view_pos_sales_resolved`, `view_inventory_movements`.
+  - **Layer 2 (3 app views):** `view_inventory_summary` (replaces `view_current_inventory`, `view_store_stock`, `view_whs_stock`, `view_stock_stats`), `view_ledger_daily` (inlines `view_inventory_events_last_audit`), `view_inventory_dq` (inlines fixed nkey-matched `view_pos_sales_unmapped_dq`).
+  - **Costing (1 view):** `view_ingredient_wac_30d`.
+  - **Dropped 9 legacy/redundant views** from repo & Databricks (`view_current_inventory`, `view_store_stock`, `view_whs_stock`, `view_stock_stats`, `view_inventory_events_last_audit`, `view_pos_sales_unmapped_dq`, `view_production_boms`, `view_item_unit_cost`, `view_product_recipe_cogs`), repointed `mv_inventory` to `view_inventory_summary`, and switched both `stores-tabular` and `warehouse-tabular` to a single `fetchInventorySummary` query (cutting 1 redundant Databricks SQL query per load).
+
+### Added
+- **Ingredient Scope (`item_class`) selector (`stores-tabular` & `warehouse-tabular`, Recipes → Ingredients):** Replaced the legacy `W.H. Only` toggle with a color-coded `Scope / Класс` dropdown (`Stores only`, `WHS only`, `WHS + Stores`, `Intermediate`, and `Finished (POS)` when linked to `dim_product`), syncing both `item_class` and `is_warehouse_only` cleanly to Databricks & D1 (and updating `scripts/sync_d1_to_databricks_tabular.py` to preserve UI-set `item_class`/`product_id` during nightly sync). Updated `Кролик маршмеллоу` (`id=188`) to `intermediate` so it appears in both WHS production/stock and store drink recipes/audits.
+- **Post-Audit Variance tab (`stores-tabular`, `/variance`):** Reuses the existing `view_inventory_summary` fetch (0 new views, 0 extra SQL queries) with new `expected_at_audit` column and strictly-earlier-date opening-audit windowing. Displays per-store shortages (actual audit vs. live expected stock, `%` over recipe, expandable balance card, 1-click Ledger jump, audit-typo tag) plus an **All Stores (Chain)** view that aggregates systemic recipe under-estimates across the network (excluding typo stores from chain totals).
+- **1-stop Data Quality alarm view & UI banner (`view_inventory_dq.sql`, `packages/inventory-shared/components/DqWarningBanner.jsx`):** Surfaces unmapped 14d POS sales, duplicate recipes, duplicate active products, and suspected audit unit/spike/duplicate-day anomalies directly at the top of Purchase Orders and Recipes in both `stores-tabular` and `warehouse-tabular`.
+- **Automated Databricks view deployment (`scripts/deploy_views.py`, `.github/workflows/deploy-lakehouse-views.yml`):** Automatically deploys all 6 Lakehouse views in topological order on every push to `main` touching `scripts/lakehouse_sql/*.sql`, eliminating live-vs-repo SQL drift.
+- **Independent Raw-Table PO Oracle CLI (`scripts/audit_po_oracle.py`):** Verifies raw Lakehouse base tables (zero `view_*` queries) against live `view_inventory_summary` and `view_ledger_daily` for any store (`python scripts/audit_po_oracle.py BON RSQ WHS`).
+
+- **Audit-app store names (`dim_stores`):** Corrected canonical Russian/English store names directly in Databricks `dim_stores` and `scripts/sync_d1_to_databricks_tabular.py` (`2 → ГРИН ПАРК`, `4 → ЧЕРНОМОРСКИЙ`, `5 → СОВЕТОВ`).
+- **Audit-app 1-audit-per-store-per-day enforcement:** Both baristas and managers now auto-load any existing non-rejected audit for `(store, date)` into edit mode instead of creating duplicate 2nd/3rd daily audits (`BON-008/009/010`, `RSQ-015/017`), backed by a server-lookup merge guard in `saveAudit()` + Russian decimal-comma (`1,5`) parsing.
+- **Audit-app blind guardrails & risk-gated manager approval:**
+  - Added `apps/audit-app/src/utils/auditGuardrails.js` checking live expected stock (`view_inventory_summary`) silently in the background (blind count preserved — baristas never see expected numbers): flags **High risk** (`unit_typo` `<50 мл/гр` vs `≥500`, `spike_typo` `>3×` or `≥100k мл/гр` / `≥2k шт`, `zero_drop` `0` vs `≥2k мл/гр` / `≥15 шт`) and **Medium risk** (`≥30%` variance with noise floor).
+  - **Two-strike employee recount gate:** On the first submission with flagged items, a blocking popup lists every at-risk item with its **name, unit, and blind reason** (no push-through button), clears those entries on `"Очистить и пересчитать"`, marks them `🔄 Пересчитайте`, and blocks submitting if left blank. After recounting: if clean → auto-approves immediately; if still flagged → pops up again keeping their entries and offers `"Всё равно отправить (на проверку)"` (`status = 'pending'`) for manager review.
+  - Updated `view_inventory_summary.sql`, `view_ledger_daily.sql`, and `view_inventory_dq.sql` to `WHERE h.status = 'approved'` so unapproved `pending` audits never distort stock balances or PO recommendations.
+  - Added a Pending count badge + filter toggle and top-sorted **At-Risk Items Requiring Review** panel (with exact counted vs. expected & `%` delta) inside Manager → Past Audits.
+
+### Pending (Next)
+- Store recounts for the historical Dec 14 BON (10 L/kg typo items + corn dog trays) and RSQ (`Молоко` `222,662 мл` typo) counts.
+
 ## [1.1.0] - 2026-12-19
+
+**TL;DR:** Made Databricks the sole source of truth for inventory & POs (removing parallel JS calculations), sped up Daily Ledger switching to instant, fixed proxy-mode stock loading, mobile overflow, and Ledger grouping, and protected `packaging_ingredient_id` from being wiped during nightly sync.
 
 ### Fixed
 - **Corn dog tray PO refills (`Подложка для корн-дога`):** Removed leftover PAT-token guards in `stores-tabular` so `view_store_stock` and `view_stock_stats` load in default proxy mode.

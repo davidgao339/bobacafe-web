@@ -48,10 +48,10 @@ TARGET_SCHEMA = 'workspace.inventory_tabular'
 
 STORES_DEF = [
     {"store_id": 1,  "store_code": "RSQ", "store_name": "НОВО КП",     "store_name_en": "Red Square",   "city": "Новороссийск", "store_type": "retail",    "is_active": True},
-    {"store_id": 2,  "store_code": "GPK", "store_name": "ГП КУБАНЬ",    "store_name_en": "GP Park",      "city": "Краснодар",    "store_type": "retail",    "is_active": True},
+    {"store_id": 2,  "store_code": "GPK", "store_name": "ГРИН ПАРК",    "store_name_en": "Green Park",   "city": "Краснодар",    "store_type": "retail",    "is_active": True},
     {"store_id": 3,  "store_code": "BON", "store_name": "БОН ПАССАЖ",   "store_name_en": "Bon Passage",  "city": "Новороссийск", "store_type": "retail",    "is_active": True},
-    {"store_id": 4,  "store_code": "CHM", "store_name": "ЧЕРЕМУШКИ",    "store_name_en": "Cheremushki",  "city": "Краснодар",    "store_type": "retail",    "is_active": True},
-    {"store_id": 5,  "store_code": "SOV", "store_name": "СОВЕТСКАЯ",    "store_name_en": "Sovetskaya",   "city": "Анапа",        "store_type": "retail",    "is_active": True},
+    {"store_id": 4,  "store_code": "CHM", "store_name": "ЧЕРНОМОРСКИЙ", "store_name_en": "Chernomorsky", "city": "Краснодар",    "store_type": "retail",    "is_active": True},
+    {"store_id": 5,  "store_code": "SOV", "store_name": "СОВЕТОВ",      "store_name_en": "Sovetov",      "city": "Анапа",        "store_type": "retail",    "is_active": True},
     {"store_id": 6,  "store_code": "GAL", "store_name": "ГАЛЕРЕЯ",      "store_name_en": "Gallery",      "city": "Краснодар",    "store_type": "retail",    "is_active": True},
     {"store_id": 99, "store_code": "WHS", "store_name": "СКЛАД",        "store_name_en": "Warehouse",    "city": "Краснодар",    "store_type": "warehouse", "is_active": True},
     {"store_id": 10, "store_code": "OZM", "store_name": "ОЗМОЛЛ",      "store_name_en": "OZ Mall",      "city": "Краснодар",    "store_type": "retail",    "is_active": False},
@@ -363,7 +363,7 @@ def _merge_condition(keys):
     """ON t.k = s.k pairs; NULLable single keys use equality only."""
     return " AND ".join(f"t.{k} = src.{k}" for k in keys)
 
-def batch_merge(table_name: str, columns: list, rows: list, merge_keys: list, batch_size: int = 400, preserve_cols: list = None):
+def batch_merge(table_name: str, columns: list, rows: list, merge_keys: list, batch_size: int = 400, preserve_cols: list = None, keep_target_cols: list = None):
     if not rows:
         print(f"  No rows to merge into {table_name}")
         return 0
@@ -373,10 +373,12 @@ def batch_merge(table_name: str, columns: list, rows: list, merge_keys: list, ba
     # relation ("COLUMN_ALIASES_NOT_ALLOWED"), so wrap VALUES in a subquery
     # and expose named columns via the SELECT list instead.
     proj = ", ".join(f"col{n + 1} AS {name}" for n, name in enumerate(columns))
-    if preserve_cols:
-        preserve = set(preserve_cols)
+    if preserve_cols or keep_target_cols:
+        preserve = set(preserve_cols or [])
+        keep_target = set(keep_target_cols or [])
         set_clause = ", ".join(
-            f"{c} = COALESCE(src.{c}, t.{c})" if c in preserve else f"{c} = src.{c}"
+            f"{c} = COALESCE(t.{c}, src.{c})" if c in keep_target
+            else (f"{c} = COALESCE(src.{c}, t.{c})" if c in preserve else f"{c} = src.{c}")
             for c in columns if c not in merge_keys
         )
         update_clause = f"WHEN MATCHED THEN UPDATE SET {set_clause}"
@@ -643,7 +645,8 @@ def main():
         ["ingredient_id", "ingredient_name", "unit", "product_type", "supplier_id", "supplier_name", "is_warehouse_only", "is_hidden", "cost_per_unit", "last_purchase_cost", "last_purchase_date", "item_class", "product_id", "packaging_ingredient_id"],
         ingredient_rows,
         merge_keys=["ingredient_id"],
-        preserve_cols=["packaging_ingredient_id"]
+        preserve_cols=["packaging_ingredient_id"],
+        keep_target_cols=["item_class", "product_id"]
     )
 
     # ─── TABLE 3: dim_cook_unit_pay ──────────────────────────────────────────
@@ -991,17 +994,10 @@ def main():
         "table_dim_product_alias.sql",
         "view_pos_sales_resolved.sql",
         "view_inventory_movements.sql",
-        "view_current_inventory.sql",
-        "view_store_stock.sql",
-        "view_whs_stock.sql",
-        "view_inventory_events_last_audit.sql",
+        "view_inventory_summary.sql",
         "view_ledger_daily.sql",
-        "view_stock_stats.sql",
-        "view_pos_sales_unmapped_dq.sql",
-        "view_production_boms.sql",
+        "view_inventory_dq.sql",
         "view_ingredient_wac_30d.sql",
-        "view_item_unit_cost.sql",
-        "view_product_recipe_cogs.sql",
     ):
         run_databricks_sql((lakehouse_sql_dir / sql_name).read_text(encoding="utf-8").strip().rstrip(";"))
         print(f"  deployed {sql_name}")
@@ -1033,8 +1029,10 @@ def main():
         "fact_purchase_order_lines",
         "fact_inventory_transactions",
         "fact_inventory_balance",
+        "view_inventory_summary",
+        "view_ledger_daily",
+        "view_inventory_dq",
         "view_ingredient_wac_30d",
-        "view_product_recipe_cogs",
     ]
 
     for tbl in tables_to_verify:

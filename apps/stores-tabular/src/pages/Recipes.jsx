@@ -2,7 +2,8 @@ import { useState, useRef, Fragment, useMemo } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useConfig } from '../context/ConfigContext'
 import { useLanguage } from '../context/LanguageContext'
-import { PRODUCT_TYPES, getProductType, getRoundStep, detectProductType } from '@inventory/utils/productTypes'
+import { PRODUCT_TYPES, ITEM_CLASSES, effectiveItemClass, getProductType, getRoundStep, detectProductType } from '@inventory/utils/productTypes'
+import DqWarningBanner from '@inventory/components/DqWarningBanner'
 
 // ─── Ingredients Tab ──────────────────────────────────────────────────────────
 
@@ -12,7 +13,7 @@ function IngredientsTab() {
   const [editingId,       setEditingId]       = useState(null)
   const [editVals,        setEditVals]        = useState({})
   const [adding,          setAdding]          = useState(false)
-  const [newIng,          setNewIng]          = useState({ name: '', unit: '', supplierId: null, productType: '', warehouseOnly: false })
+  const [newIng,          setNewIng]          = useState({ name: '', unit: '', supplierId: null, productType: '', itemClass: 'store_only' })
   const [pendingDeleteId, setPendingDeleteId] = useState(null)
   const [search,          setSearch]          = useState('')
   const [sortDir,         setSortDir]         = useState(null)
@@ -25,7 +26,7 @@ function IngredientsTab() {
 
   const startEdit = (ing) => {
     setEditingId(ing.id)
-    setEditVals({ name: ing.name, unit: ing.unit, productType: ing.productType || '', customStep: ing.customStep || '', warehouseOnly: Boolean(ing.warehouseOnly) })
+    setEditVals({ name: ing.name, unit: ing.unit, productType: ing.productType || '', customStep: ing.customStep || '', itemClass: effectiveItemClass(ing) })
   }
 
   const saveEdit = () => {
@@ -39,7 +40,8 @@ function IngredientsTab() {
           unit: editVals.unit.trim(),
           productType: editVals.productType || null,
           customStep: editVals.customStep ? Number(editVals.customStep) : null,
-          warehouseOnly: Boolean(editVals.warehouseOnly),
+          itemClass: editVals.itemClass || effectiveItemClass(i),
+          warehouseOnly: (editVals.itemClass || effectiveItemClass(i)) === 'whs_only',
         } : i
       ),
     }))
@@ -56,10 +58,10 @@ function IngredientsTab() {
     })
   }
 
-  const toggleWarehouseOnly = (id) => {
+  const setIngItemClass = (id, itemClass) => {
     setConfig(prev => ({
       ...prev,
-      ingredients: prev.ingredients.map(i => i.id === id ? { ...i, warehouseOnly: !i.warehouseOnly } : i),
+      ingredients: prev.ingredients.map(i => i.id === id ? { ...i, itemClass, warehouseOnly: itemClass === 'whs_only' } : i),
     }))
   }
 
@@ -108,14 +110,14 @@ function IngredientsTab() {
             supplierId: suppId,
             supplierName: suppName,
             productType: newIng.productType || null,
-            warehouseOnly: Boolean(newIng.warehouseOnly),
-            itemClass: newIng.warehouseOnly ? 'whs_only' : 'store_only',
+            warehouseOnly: newIng.itemClass === 'whs_only',
+            itemClass: newIng.itemClass || 'store_only',
           },
         ],
         _nextIngId: prev._nextIngId + 1,
       }
     })
-    setNewIng({ name: '', unit: '', supplierId: null, productType: '', warehouseOnly: false })
+    setNewIng({ name: '', unit: '', supplierId: null, productType: '', itemClass: 'store_only' })
     setAdding(false)
   }
 
@@ -149,6 +151,7 @@ function IngredientsTab() {
             <th className="px-4 py-3 font-medium w-28">{t('common.unit')}</th>
             <th className="px-4 py-3 font-medium w-52">{t('recipes.productType')}</th>
             {hasSuppliers && <th className="px-4 py-3 font-medium w-40">{t('recipes.supplier')}</th>}
+            <th className="px-4 py-3 font-medium w-36">{isRu ? 'Класс' : 'Scope'}</th>
             <th className="px-4 py-3 w-28"></th>
           </tr>
         </thead>
@@ -241,6 +244,29 @@ function IngredientsTab() {
                   </select>
                 </td>
               )}
+              <td className="px-4 py-2.5">
+                {(() => {
+                  const curCls = editingId === ing.id ? editVals.itemClass : effectiveItemClass(ing)
+                  const clsColor = curCls === 'whs_only' ? 'border-purple-200 text-purple-700 bg-purple-50/50'
+                    : curCls === 'intermediate' ? 'border-amber-200 text-amber-800 bg-amber-50/60 font-medium'
+                    : curCls === 'finished' ? 'border-indigo-200 text-indigo-700 bg-indigo-50/60'
+                    : curCls === 'dual_use' ? 'border-teal-200 text-teal-700 bg-teal-50/50'
+                    : 'border-gray-200 text-gray-600 bg-white'
+                  return (
+                    <select
+                      value={curCls}
+                      onChange={e => editingId === ing.id
+                        ? setEditVals(v => ({ ...v, itemClass: e.target.value }))
+                        : setIngItemClass(ing.id, e.target.value)
+                      }
+                      className={`border rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 w-full ${clsColor}`}>
+                      {ITEM_CLASSES.filter(c => c.id !== 'finished' || ing.productId != null || curCls === 'finished').map(c => (
+                        <option key={c.id} value={c.id}>{isRu ? c.nameRu : c.nameEn}</option>
+                      ))}
+                    </select>
+                  )
+                })()}
+              </td>
               <td className="px-4 py-2.5 text-right">
                 {editingId === ing.id
                   ? <div className="flex gap-2 justify-end">
@@ -256,7 +282,6 @@ function IngredientsTab() {
                           className="text-xs text-gray-500 hover:text-gray-700">{t('common.no')}</button>
                       </div>
                     : <div className="flex gap-3 justify-end items-center">
-                        <button onClick={() => toggleWarehouseOnly(ing.id)} className={`text-xs ${ing.warehouseOnly ? 'text-purple-600 hover:text-purple-800 font-medium' : 'text-gray-400 hover:text-purple-600'}`}>W.H. Only</button>
                         <button onClick={() => startEdit(ing)} className="text-xs text-blue-600 hover:text-blue-800">{t('common.edit')}</button>
                         <button onClick={() => setPendingDeleteId(ing.id)} className="text-xs text-red-400 hover:text-red-600">{t('common.delete')}</button>
                       </div>
@@ -265,7 +290,7 @@ function IngredientsTab() {
             </tr>
             {isExpanded && (
               <tr className="bg-blue-50/60 border-b border-blue-100">
-                <td colSpan={hasSuppliers ? 5 : 4} className="px-10 py-2.5">
+                <td colSpan={hasSuppliers ? 6 : 5} className="px-10 py-2.5">
                   {usedIn.length === 0 ? (
                     <p className="text-xs text-gray-400 italic">{t('recipes.notUsedAnywhere')}</p>
                   ) : (
@@ -321,14 +346,18 @@ function IngredientsTab() {
                   </select>
                 </td>
               )}
+              <td className="px-4 py-2.5">
+                <select value={newIng.itemClass} onChange={e => setNewIng(v => ({ ...v, itemClass: e.target.value }))}
+                  className="border border-blue-300 rounded px-2 py-1 text-xs text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-400 w-full">
+                  {ITEM_CLASSES.filter(c => c.id !== 'finished').map(c => (
+                    <option key={c.id} value={c.id}>{isRu ? c.nameRu : c.nameEn}</option>
+                  ))}
+                </select>
+              </td>
               <td className="px-4 py-2.5 text-right">
                 <div className="flex gap-2 justify-end">
-                  <label className="flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer pt-1 mr-3">
-                    <input type="checkbox" checked={newIng.warehouseOnly} onChange={e => setNewIng(v => ({...v, warehouseOnly: e.target.checked}))} className="rounded border-gray-300 text-purple-600 focus:ring-purple-500" />
-                    W.H. Only
-                  </label>
                   <button onClick={addIngredient} className="text-xs px-2.5 py-1 bg-blue-600 text-white rounded hover:bg-blue-700">{t('recipes.add')}</button>
-                  <button onClick={() => { setAdding(false); setNewIng({ name: '', unit: '', supplierId: null, productType: '', warehouseOnly: false }) }}
+                  <button onClick={() => { setAdding(false); setNewIng({ name: '', unit: '', supplierId: null, productType: '', itemClass: 'store_only' }) }}
                     className="text-xs text-gray-500 hover:text-gray-700">{t('common.cancel')}</button>
                 </div>
               </td>
@@ -1202,7 +1231,7 @@ function RecipesTab() {
 
 export default function Recipes() {
   const [tab, setTab] = useState('ingredients')
-  const { exportConfig, importConfig, refreshRecipes, savingRecipes } = useConfig()
+  const { exportConfig, importConfig, refreshRecipes, savingRecipes, lhDqIssues, selectedStoreCode } = useConfig()
   const { t } = useLanguage()
   const importRef = useRef()
   const [importError, setImportError] = useState(null)
@@ -1250,6 +1279,8 @@ export default function Recipes() {
           {savingRecipes ? 'Saving…' : recalcOk ? t('recipes.recalcOk') : t('recipes.recalc')}
         </button>
       </div>
+
+      <DqWarningBanner issues={lhDqIssues} storeCode={selectedStoreCode} />
 
       <div className="flex gap-4 border-b border-gray-200 mb-4 shrink-0 overflow-x-auto">
         <button onClick={() => setTab('ingredients')}

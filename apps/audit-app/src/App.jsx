@@ -3,7 +3,7 @@ import { useLanguage } from './context/LanguageContext';
 import { 
   fetchStores, 
   fetchIngredients, 
-  fetchLatestStoreAudit, 
+  fetchStoreExpectedStock,
   fetchLatestStoreAuditDate,
   fetchLatestAuditDates,
   fetchAuditForStoreAndDate,
@@ -14,6 +14,7 @@ import {
   deleteAudit
 } from './services/d1';
 import { parseAuditCsv, buildTemplateCsv } from './utils/auditCsv';
+import { evaluateAuditRisks } from './utils/auditGuardrails';
 import { PRODUCT_TYPE_MAP, getProductType } from '../../../packages/inventory-shared/utils/productTypes';
 
 const PIN_BARISTA = '1234';
@@ -102,15 +103,22 @@ export default function App() {
   // Fool-proofing: submit is gated behind an explicit confirmation modal that
   // restates store / date / item count, so a mis-picked store can't slip through.
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // Two-strike recount gate (for baristas):
+  //   - recountedIds: items already cleared once for recount in this session
+  //   - mustRecountIds: cleared items still awaiting a recounted number (prevents skipping blank)
+  //   - recountPopupItems: Strike-1 modal list (hard block: no push-through, clears entries on close)
+  const [recountedIds, setRecountedIds] = useState({});
+  const [mustRecountIds, setMustRecountIds] = useState({});
+  const [recountPopupItems, setRecountPopupItems] = useState(null);
   // Date guardrails: latest approved audit DATE for the selected store
   // (dates only — baristas never see counts, blind count stays blind).
   const [lastAuditDate, setLastAuditDate] = useState(null);
 
-  // Current Counts & Baseline
+  // Current Counts & Baseline (expected stock fetched silently for blind guardrails)
   const [counts, setCounts] = useState({});
   const [editingAuditId, setEditingAuditId] = useState(null);
   const [existingDateAudit, setExistingDateAudit] = useState(null);
-  const [lastAuditBaseline, setLastAuditBaseline] = useState({ lastDate: null, counts: {} });
+  const [expectedBaseline, setExpectedBaseline] = useState({ lastDate: null, expected: {}, lastAudit: {} });
   const [loadingBaseline, setLoadingBaseline] = useState(false);
 
   // UI State
@@ -132,9 +140,11 @@ export default function App() {
   // History State
   const [historyList, setHistoryList] = useState([]);
   const [historyFilterStore, setHistoryFilterStore] = useState('all');
+  const [historyFilterStatus, setHistoryFilterStatus] = useState('all');
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [expandedAuditId, setExpandedAuditId] = useState(null);
   const [auditDetailsMap, setAuditDetailsMap] = useState({});
+  const [historyExpectedMap, setHistoryExpectedMap] = useState({});
 
   // Network Connectivity State (Safe Cold/Offline Counting)
   const [isOnline, setIsOnline] = useState(() => typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -206,7 +216,7 @@ export default function App() {
     loadData();
   }, []);
 
-  // ─── LOAD STORE BASELINE, EXISTING AUDITS & DRAFTS ──────────────────────────
+  // ─── LOAD STORE BASELINE, EXISTING SAME-DAY AUDIT & DRAFTS ─────────────────
 
   useEffect(() => {
     if (!selectedStoreId) return;
@@ -214,67 +224,67 @@ export default function App() {
     let active = true;
     setLoadingBaseline(true);
 
-    // Baseline prior audit and existing audit lookup are strictly for Manager review/verification (Blind Count for Baristas)
-    if (role === 'manager') {
-      setLoadingBaseline(true);
-      fetchLatestStoreAudit(selectedStoreId)
-        .then(baseline => {
-          if (!active) return;
-          setLastAuditBaseline(baseline);
-        })
-        .catch(console.error)
-        .finally(() => {
-          if (active) setLoadingBaseline(false);
-        });
+    // Reset recount tracking when store or date changes
+    setRecountedIds({});
+    setMustRecountIds({});
+    setRecountPopupItems(null);
 
-      // Check if an audit already exists in D1 for this store and date (Manager update mode)
-      fetchAuditForStoreAndDate(selectedStoreId, auditDate)
-        .then(found => {
-          if (!active) return;
-          if (found) {
-            setExistingDateAudit(found);
-            // If no custom local draft and not actively editing another audit, auto-load existing audit for update
-            const draftKey = `audit_draft_${selectedStoreId}_${auditDate}`;
-            const savedDraft = localStorage.getItem(draftKey);
-            if (!savedDraft && !editingAuditId) {
-              setCounts(found.counts);
-              setEditingAuditId(found.header.audit_id);
-            }
+    // Fetch live expected stock & last approved audit silently for BOTH roles.
+    // Baristas NEVER see baseline numbers (blind count preserved) — used solely
+    // to power unit-typo / spike / >=30% guardrails and risk-gated approval.
+    fetchStoreExpectedStock(selectedStoreId)
+      .then(baseline => {
+        if (!active) return;
+        setExpectedBaseline(baseline);
+      })
+      .catch(console.error)
+      .finally(() => {
+        if (active) setLoadingBaseline(false);
+      });
+
+    // Strictly 1 audit per store per day (BOTH barista & manager):
+    // If a non-rejected audit already exists for (store, date), load it in edit mode
+    // so corrections update the single daily audit instead of creating #2/#3.
+    const draftKey = `audit_draft_${selectedStoreId}_${auditDate}`;
+    let savedDraft = null;
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (raw) savedDraft = JSON.parse(raw);
+    } catch {}
+
+    fetchAuditForStoreAndDate(selectedStoreId, auditDate)
+      .then(found => {
+        if (!active) return;
+        if (found) {
+          setExistingDateAudit(found);
+          setEditingAuditId(found.header.audit_id);
+          if (savedDraft) {
+            setCounts({ ...found.counts, ...savedDraft });
+            showToast(t('draftRestored'), 'info');
           } else {
-            setExistingDateAudit(null);
-            if (editingAuditId && !editingAuditId.startsWith('A-')) {
-              setEditingAuditId(null);
-            }
+            setCounts(found.counts);
           }
-        })
-        .catch(console.error);
-    } else {
-      setLastAuditBaseline({ lastDate: null, counts: {} });
-      setExistingDateAudit(null);
-    }
+        } else {
+          setExistingDateAudit(null);
+          setEditingAuditId(prev => (prev && prev.startsWith('A-') ? prev : null));
+          if (savedDraft) {
+            setCounts(savedDraft);
+            showToast(t('draftRestored'), 'info');
+          } else {
+            setCounts({});
+          }
+        }
+      })
+      .catch(err => {
+        console.error(err);
+        if (!active) return;
+        if (savedDraft) setCounts(savedDraft);
+      });
 
-    // Date guardrail (both roles): latest approved audit DATE only — blind
-    // count stays blind because counts are never fetched for baristas.
+    // Date guardrail (both roles): latest approved audit DATE
     fetchLatestStoreAuditDate(selectedStoreId)
       .then(d => { if (active) setLastAuditDate(d); })
       .catch(console.error);
-
-    // Check draft in localStorage only if not editing a historical audit
-    if (!editingAuditId) {
-      const draftKey = `audit_draft_${selectedStoreId}_${auditDate}`;
-      try {
-        const savedDraft = localStorage.getItem(draftKey);
-        if (savedDraft) {
-          const parsed = JSON.parse(savedDraft);
-          setCounts(parsed);
-          showToast(t('draftRestored'), 'info');
-        } else if (!existingDateAudit) {
-          setCounts({});
-        }
-      } catch {
-        setCounts({});
-      }
-    }
 
     return () => { active = false; };
   }, [selectedStoreId, auditDate, role]);
@@ -290,6 +300,14 @@ export default function App() {
       }
       return next;
     });
+    if (val !== '' && val !== null && val !== undefined) {
+      setMustRecountIds(prev => {
+        if (!prev[ingId]) return prev;
+        const next = { ...prev };
+        delete next[ingId];
+        return next;
+      });
+    }
   };
 
   const handleClearDraft = () => {
@@ -340,8 +358,74 @@ export default function App() {
       return;
     }
 
-    // Gate: the confirmation modal restates store / date / item count.
+    // Two-strike recount gate (for employees/baristas):
+    // 1) Block if any previously cleared recount item was left blank.
+    if (role !== 'manager') {
+      const stillBlankIds = Object.keys(mustRecountIds).map(Number).filter(id => {
+        const v = counts[id];
+        return v === undefined || v === null || v === '';
+      });
+      if (stillBlankIds.length > 0) {
+        const names = stillBlankIds
+          .map(id => ingredients.find(i => i.ingredient_id === id))
+          .filter(Boolean)
+          .map(i => `${i.ingredient_name} (${i.unit})`);
+        showToast(`${t('recountUnfilledBlock')} ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}`, 'warning');
+        setSelectedCategory('all');
+        setSearch('');
+        setTimeout(() => {
+          const el = inputRefs.current[stillBlankIds[0]];
+          if (el) { el.focus(); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+        }, 50);
+        return;
+      }
+
+      // 2) Strike 1: any flagged item NOT yet recounted -> hard popup, NO push-through, clears those entries.
+      const firstTimeFlagged = auditRisks.flaggedItems.filter(r => !recountedIds[r.ingredientId]);
+      if (firstTimeFlagged.length > 0) {
+        setRecountPopupItems(firstTimeFlagged);
+        return;
+      }
+    }
+
+    // Strike 2 (all flagged items already recounted once) or all clean -> confirmation modal
     setConfirmOpen(true);
+  };
+
+  const handleConfirmRecountClear = () => {
+    if (!recountPopupItems || recountPopupItems.length === 0) {
+      setRecountPopupItems(null);
+      return;
+    }
+    const clearedIds = recountPopupItems.map(r => r.ingredientId);
+    setCounts(prev => {
+      const next = { ...prev };
+      for (const id of clearedIds) next[id] = '';
+      if (selectedStoreId) {
+        localStorage.setItem(`audit_draft_${selectedStoreId}_${auditDate}`, JSON.stringify(next));
+      }
+      return next;
+    });
+    setRecountedIds(prev => {
+      const next = { ...prev };
+      for (const id of clearedIds) next[id] = true;
+      return next;
+    });
+    setMustRecountIds(prev => {
+      const next = { ...prev };
+      for (const id of clearedIds) next[id] = true;
+      return next;
+    });
+    setRecountPopupItems(null);
+    setSelectedCategory('all');
+    setSearch('');
+    setTimeout(() => {
+      const firstEl = inputRefs.current[clearedIds[0]];
+      if (firstEl) {
+        firstEl.focus();
+        firstEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
   };
 
   const confirmSubmitAudit = async () => {
@@ -351,30 +435,47 @@ export default function App() {
       return;
     }
 
+    // Risk-gated approval:
+    //   - Manager submissions always save as 'approved'
+    //   - Barista submissions with 0 flagged items auto-approve ('approved')
+    //   - Barista submissions with >= 1 flagged item enter as 'pending' for manager review
+    const targetStatus = role === 'manager'
+      ? 'approved'
+      : (auditRisks.flaggedItems.length > 0 ? 'pending' : 'approved');
+
     setSaving(true);
     try {
       const ingredientNames = Object.fromEntries(ingredients.map(i => [i.ingredient_id, i.ingredient_name]));
-      await saveAudit({
-        auditId: editingAuditId || undefined,
+      const saved = await saveAudit({
+        auditId: editingAuditId || existingDateAudit?.header?.audit_id || undefined,
         storeId: selectedStore.store_id,
         storeCode: selectedStore.store_code,
         storeName: selectedStore.store_name,
         auditDate,
         counts,
-        status: 'approved',
+        status: targetStatus,
         ingredientNames
       });
 
-      if (editingAuditId) {
-        setEditingAuditId(null);
-      } else {
-        localStorage.removeItem(`audit_draft_${selectedStoreId}_${auditDate}`);
-      }
-      showToast(t('saveSuccess'), 'success');
-      
+      localStorage.removeItem(`audit_draft_${selectedStoreId}_${auditDate}`);
+      setRecountedIds({});
+      setMustRecountIds({});
+      setEditingAuditId(saved.id);
+      setExistingDateAudit({
+        header: {
+          audit_id: saved.id,
+          store_id: selectedStore.store_id,
+          store_code: selectedStore.store_code,
+          audit_date: auditDate,
+          status: targetStatus,
+        },
+        counts: { ...counts },
+      });
+      showToast(targetStatus === 'pending' ? t('savedPendingSuccess') : t('saveSuccess'), targetStatus === 'pending' ? 'warning' : 'success');
+
       // Reload baseline
-      const newBaseline = await fetchLatestStoreAudit(selectedStoreId);
-      setLastAuditBaseline(newBaseline);
+      const newBaseline = await fetchStoreExpectedStock(selectedStoreId);
+      setExpectedBaseline(newBaseline);
 
       if (role === 'manager') {
         loadHistory();
@@ -435,24 +536,38 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (role === 'manager' && activeTab === 'history') {
+    if (role === 'manager') {
       loadHistory();
     }
   }, [role, activeTab, historyFilterStore]);
 
-  const toggleExpandAudit = async (auditId) => {
+  const toggleExpandAudit = async (audit) => {
+    const auditId = typeof audit === 'string' ? audit : audit.audit_id;
+    const storeId = typeof audit === 'string' ? null : audit.store_id;
     if (expandedAuditId === auditId) {
       setExpandedAuditId(null);
       return;
     }
     setExpandedAuditId(auditId);
-    if (!auditDetailsMap[auditId]) {
-      try {
-        const details = await fetchAuditDetails(auditId);
-        setAuditDetailsMap(prev => ({ ...prev, [auditId]: details }));
-      } catch (err) {
-        showToast('Error loading audit details: ' + err.message, 'error');
+    try {
+      const tasks = [];
+      if (!auditDetailsMap[auditId]) {
+        tasks.push(
+          fetchAuditDetails(auditId).then(details => {
+            setAuditDetailsMap(prev => ({ ...prev, [auditId]: details }));
+          })
+        );
       }
+      if (storeId && !historyExpectedMap[storeId]) {
+        tasks.push(
+          fetchStoreExpectedStock(storeId).then(base => {
+            setHistoryExpectedMap(prev => ({ ...prev, [storeId]: base }));
+          })
+        );
+      }
+      await Promise.all(tasks);
+    } catch (err) {
+      showToast('Error loading audit details: ' + err.message, 'error');
     }
   };
 
@@ -595,6 +710,31 @@ export default function App() {
     return ingredients.filter(i => counts[i.ingredient_id] !== undefined && counts[i.ingredient_id] !== '').length;
   }, [ingredients, counts]);
 
+  const auditRisks = useMemo(() => evaluateAuditRisks({
+    ingredients,
+    counts,
+    expectedMap: expectedBaseline.expected,
+    lastAuditMap: expectedBaseline.lastAudit,
+    lang,
+  }), [ingredients, counts, expectedBaseline, lang]);
+
+  const pendingHistoryCount = useMemo(
+    () => historyList.filter(a => a.status === 'pending').length,
+    [historyList]
+  );
+
+  const visibleHistoryList = useMemo(() => {
+    const base = historyFilterStatus === 'pending'
+      ? historyList.filter(a => a.status === 'pending')
+      : historyList;
+    return [...base].sort((a, b) => {
+      const ap = a.status === 'pending' ? 0 : 1;
+      const bp = b.status === 'pending' ? 0 : 1;
+      if (ap !== bp) return ap - bp;
+      return String(b.audit_date).localeCompare(String(a.audit_date));
+    });
+  }, [historyList, historyFilterStatus]);
+
   // ─── RENDER LOGIN SCREEN IF NO ROLE ────────────────────────────────────────
 
   if (!role) {
@@ -686,6 +826,11 @@ export default function App() {
               >
                 <span>🕒</span>
                 <span>{t('historyTab')}</span>
+                {pendingHistoryCount > 0 && (
+                  <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-extrabold leading-4">
+                    {pendingHistoryCount}
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => setActiveTab('import')}
@@ -764,21 +909,30 @@ export default function App() {
               </div>
             )}
 
-            {/* Editing Notice Banner */}
+            {/* Editing / 1-per-day Same-Day Audit Notice Banner */}
             {editingAuditId && (
               <div className="bg-amber-50 border border-amber-200 text-amber-900 px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-xs font-medium shadow-xs">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-base shrink-0">✏️</span>
-                  <span className="truncate">
-                    <strong>{t('editingNotice')}:</strong> <span className="font-mono font-bold">{editingAuditId}</span> ({selectedStore?.store_name})
-                  </span>
+                  <div className="min-w-0">
+                    <span className="block truncate">
+                      <strong>{t('editingNotice')}:</strong> <span className="font-mono font-bold">{editingAuditId}</span> ({selectedStore?.store_name})
+                    </span>
+                    {existingDateAudit && (
+                      <span className="block text-[11px] text-amber-800/90 mt-0.5">
+                        {t('existingAuditNotice')}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <button
-                  onClick={handleCancelEdit}
-                  className="bg-amber-200/70 hover:bg-amber-200 text-amber-900 px-2 py-1 rounded-lg font-bold transition-colors shrink-0 ml-2"
-                >
-                  ✕ {t('cancelEdit')}
-                </button>
+                {(!existingDateAudit || role === 'manager') && (
+                  <button
+                    onClick={handleCancelEdit}
+                    className="bg-amber-200/70 hover:bg-amber-200 text-amber-900 px-2 py-1 rounded-lg font-bold transition-colors shrink-0 ml-2"
+                  >
+                    ✕ {t('cancelEdit')}
+                  </button>
+                )}
               </div>
             )}
 
@@ -851,6 +1005,15 @@ export default function App() {
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/50">
                     {Math.round((filledCount / (ingredients.length || 1)) * 100)}%
                   </span>
+                  {auditRisks.flaggedItems.length > 0 && (
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      auditRisks.highCount > 0
+                        ? 'bg-red-100 text-red-800 border-red-200'
+                        : 'bg-amber-100 text-amber-900 border-amber-200'
+                    }`}>
+                      ⚠️ {auditRisks.flaggedItems.length} {t('flaggedCount')}
+                    </span>
+                  )}
                 </div>
 
                 {filledCount > 0 && (
@@ -907,39 +1070,30 @@ export default function App() {
                       <div className="space-y-2">
                         {group.items.map(ing => {
                           const currentVal = counts[ing.ingredient_id] ?? '';
-                          const lastVal = lastAuditBaseline.counts[ing.ingredient_id];
+                          const lastVal = expectedBaseline.lastAudit[ing.ingredient_id];
+                          const expVal = expectedBaseline.expected[ing.ingredient_id];
                           const hasLast = lastVal !== undefined && lastVal !== null;
+                          const hasExp = expVal !== undefined && expVal !== null;
                           const isFilled = currentVal !== '' && currentVal !== null && currentVal !== undefined;
-                          
-                          // Flag large variance (>40% difference) - STRICTLY for Manager review
-                          let isVarianceFlagged = false;
-                          let variancePercent = 0;
-                          if (role === 'manager' && isFilled && hasLast) {
-                            const curr = parseFloat(currentVal);
-                            const prev = parseFloat(lastVal);
-                            if (prev === 0 && curr > 5) {
-                              isVarianceFlagged = true;
-                              variancePercent = '+100';
-                            } else if (prev > 0) {
-                              const diff = curr - prev;
-                              const pct = Math.round((diff / prev) * 100);
-                              if (Math.abs(pct) >= 40 && Math.abs(diff) >= 5) {
-                                isVarianceFlagged = true;
-                                variancePercent = pct > 0 ? `+${pct}` : `${pct}`;
-                              }
-                            }
-                          }
+                          const risk = auditRisks.byIngredientId[ing.ingredient_id] || null;
+                          const needsRecount = Boolean(mustRecountIds[ing.ingredient_id]);
+                          const isHighRisk = risk?.severity === 'high';
+                          const isMedRisk = risk?.severity === 'medium';
 
                           return (
                             <div 
                               key={ing.ingredient_id}
                               onClick={() => inputRefs.current[ing.ingredient_id]?.focus()}
                               className={`rounded-2xl border p-3 flex items-center justify-between gap-3 transition-all cursor-pointer ${
-                                isVarianceFlagged 
-                                  ? 'border-amber-300 bg-amber-50/40 shadow-xs' 
-                                  : isFilled 
-                                    ? 'border-blue-300 bg-blue-50/20 shadow-xs ring-1 ring-blue-500/10' 
-                                    : 'border-slate-200 bg-white hover:border-slate-300 shadow-2xs'
+                                needsRecount
+                                  ? 'border-red-500 bg-red-50/80 shadow-xs ring-2 ring-red-400/30'
+                                  : isHighRisk
+                                  ? 'border-red-400 bg-red-50/60 shadow-xs ring-1 ring-red-400/20'
+                                  : isMedRisk
+                                    ? 'border-amber-300 bg-amber-50/50 shadow-xs'
+                                    : isFilled 
+                                      ? 'border-blue-300 bg-blue-50/20 shadow-xs ring-1 ring-blue-500/10' 
+                                      : 'border-slate-200 bg-white hover:border-slate-300 shadow-2xs'
                               }`}
                             >
                               {/* Item Information */}
@@ -951,27 +1105,48 @@ export default function App() {
                                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200/60 uppercase shrink-0">
                                     {ing.unit}
                                   </span>
-                                  {isFilled && (
+                                  {needsRecount && (
+                                    <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-red-600 text-white shrink-0">
+                                      🔄 {t('recountBadge')} ({ing.unit})
+                                    </span>
+                                  )}
+                                  {isFilled && !risk && !needsRecount && (
                                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 shrink-0 flex items-center gap-0.5">
                                       ✓
                                     </span>
                                   )}
-                                  {isVarianceFlagged && (
-                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 shrink-0">
-                                      ⚠️ {variancePercent}%
+                                  {risk && (
+                                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                                      isHighRisk ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900'
+                                    }`}>
+                                      {role === 'manager' && risk.pctStr ? `⚠️ ${risk.pctStr}` : '⚠️'}
                                     </span>
                                   )}
                                 </div>
 
-                                {/* Baseline previous count - STRICTLY for Manager (Blind Count for Baristas) */}
+                                {/* Guardrail feedback: blind prompt for baristas, exact delta for managers */}
+                                {risk && (
+                                  <p className={`text-[11px] font-semibold mt-1 leading-snug ${
+                                    isHighRisk ? 'text-red-700' : 'text-amber-800'
+                                  }`}>
+                                    {role === 'manager' ? risk.managerMsg : risk.baristaMsg}
+                                  </p>
+                                )}
+
+                                {/* Baseline previous/expected count - STRICTLY for Manager (Blind Count for Baristas) */}
                                 {role === 'manager' && (
-                                  <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2">
+                                  <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2 flex-wrap">
+                                    {hasExp && (
+                                      <span>
+                                        {lang === 'ru' ? 'Расч.' : 'Est.'}: <strong className="text-slate-600 font-semibold">{formatNumber(Math.round(expVal * 10) / 10)}</strong> {ing.unit}
+                                      </span>
+                                    )}
                                     {hasLast ? (
                                       <span>
-                                        {t('previousCount')}: <strong className="text-slate-600 font-semibold">{formatNumber(lastVal)}</strong> {ing.unit}
+                                        {t('previousCount')}: <strong className="text-slate-500 font-medium">{formatNumber(lastVal)}</strong> {ing.unit}
                                       </span>
                                     ) : (
-                                      <span className="italic text-slate-300">{t('previousCount')}: —</span>
+                                      !hasExp && <span className="italic text-slate-300">{t('previousCount')}: —</span>
                                     )}
                                   </div>
                                 )}
@@ -1045,13 +1220,30 @@ export default function App() {
           /* ── HISTORY VIEW (MANAGER) ─────────────────────────────────────── */
           <div className="space-y-4">
             {/* History Filter Bar */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-slate-500 uppercase">{t('selectStore')}:</span>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex bg-slate-100 p-0.5 rounded-xl text-xs font-bold">
+                  <button
+                    onClick={() => setHistoryFilterStatus('all')}
+                    className={`px-2.5 py-1 rounded-lg transition-colors ${historyFilterStatus === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+                  >
+                    {t('allStatuses')} ({historyList.length})
+                  </button>
+                  <button
+                    onClick={() => setHistoryFilterStatus('pending')}
+                    className={`px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 ${historyFilterStatus === 'pending' ? 'bg-white text-amber-800 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+                  >
+                    <span>⏳ {t('pendingOnly')}</span>
+                    <span className={`px-1.5 rounded-full text-[10px] font-extrabold ${pendingHistoryCount > 0 ? 'bg-red-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                      {pendingHistoryCount}
+                    </span>
+                  </button>
+                </div>
+
                 <select
                   value={historyFilterStore}
                   onChange={e => setHistoryFilterStore(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 text-slate-800 text-sm font-medium rounded-xl px-3 py-1.5 focus:outline-none"
+                  className="bg-slate-50 border border-slate-200 text-slate-800 text-xs sm:text-sm font-medium rounded-xl px-3 py-1.5 focus:outline-none"
                 >
                   <option value="all">{lang === 'ru' ? 'Все филиалы' : 'All Stores'}</option>
                   {stores.map(s => (
@@ -1071,18 +1263,29 @@ export default function App() {
             {/* History List */}
             {loadingHistory ? (
               <div className="text-center py-12 text-slate-400">Loading audit history...</div>
-            ) : historyList.length === 0 ? (
+            ) : visibleHistoryList.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400">
                 {t('noAuditsFound')}
               </div>
             ) : (
               <div className="space-y-3">
-                {historyList.map(audit => {
+                {visibleHistoryList.map(audit => {
                   const isExpanded = expandedAuditId === audit.audit_id;
                   const details = auditDetailsMap[audit.audit_id] || [];
+                  const storeBase = historyExpectedMap[audit.store_id];
+                  const detailCounts = Object.fromEntries(details.map(d => [d.ingredient_id, d.count_quantity]));
+                  const detailRisks = (isExpanded && details.length > 0 && storeBase)
+                    ? evaluateAuditRisks({
+                        ingredients: details,
+                        counts: detailCounts,
+                        expectedMap: storeBase.expected,
+                        lastAuditMap: storeBase.lastAudit,
+                        lang,
+                      })
+                    : { flaggedItems: [], byIngredientId: {}, highCount: 0, mediumCount: 0 };
 
                   return (
-                    <div key={audit.audit_id} className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                    <div key={audit.audit_id} className={`bg-white rounded-2xl border shadow-xs overflow-hidden ${audit.status === 'pending' ? 'border-amber-300 ring-1 ring-amber-200' : 'border-slate-200'}`}>
                       <div className="p-3.5 sm:p-4 space-y-2.5">
                         {/* Top Summary Row */}
                         <div className="flex items-center justify-between gap-2">
@@ -1141,7 +1344,7 @@ export default function App() {
 
                           <div className="flex items-center gap-1 ml-auto">
                             <button
-                              onClick={() => toggleExpandAudit(audit.audit_id)}
+                              onClick={() => toggleExpandAudit(audit)}
                               className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-2.5 py-1 rounded-lg transition-colors"
                             >
                               {isExpanded ? t('hideDetails') : t('viewDetails')}
@@ -1182,15 +1385,61 @@ export default function App() {
                           {details.length === 0 ? (
                             <div className="text-xs text-slate-400 py-2">Loading line details...</div>
                           ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-80 overflow-y-auto pr-1">
-                              {details.map(d => (
-                                <div key={d.ingredient_id} className="bg-white border border-slate-200 rounded-lg p-2 text-xs flex justify-between items-center">
-                                  <span className="truncate mr-2 font-medium text-slate-800">{d.ingredient_name}</span>
-                                  <span className="font-mono font-bold text-slate-900 whitespace-nowrap">
-                                    {d.count_quantity} <span className="font-normal text-slate-400">{d.unit}</span>
-                                  </span>
-                                </div>
-                              ))}
+                            <div className="space-y-3">
+                              {/* At-Risk Items Review Panel (highlighted first for Manager approval) */}
+                              {storeBase && (
+                                detailRisks.flaggedItems.length > 0 ? (
+                                  <div className="rounded-xl border border-red-200 bg-red-50/60 p-3 space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-xs font-extrabold text-red-900">
+                                        ⚠️ {t('riskSectionTitle')} ({detailRisks.flaggedItems.length})
+                                      </span>
+                                      <span className="text-[10px] font-bold text-red-700">
+                                        🔴 {detailRisks.highCount} · 🟡 {detailRisks.mediumCount}
+                                      </span>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                      {detailRisks.flaggedItems.map(r => (
+                                        <div key={r.ingredientId} className={`rounded-lg border px-2.5 py-2 text-xs bg-white ${r.severity === 'high' ? 'border-red-300' : 'border-amber-300'}`}>
+                                          <div className="flex items-center justify-between gap-2">
+                                            <span className="font-bold text-slate-900 truncate">{r.ingredientName}</span>
+                                            <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded shrink-0 ${r.severity === 'high' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900'}`}>
+                                              {r.pctStr || 'HIGH'}
+                                            </span>
+                                          </div>
+                                          <p className={`text-[11px] mt-0.5 font-medium ${r.severity === 'high' ? 'text-red-700' : 'text-amber-800'}`}>
+                                            {r.managerMsg}
+                                          </p>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-800">
+                                    ✓ {t('allItemsClean')}
+                                  </div>
+                                )
+                              )}
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-80 overflow-y-auto pr-1">
+                                {details.map(d => {
+                                  const dr = detailRisks.byIngredientId[d.ingredient_id];
+                                  return (
+                                    <div key={d.ingredient_id} className={`rounded-lg border p-2 text-xs flex justify-between items-center ${
+                                      dr?.severity === 'high' ? 'bg-red-50 border-red-300'
+                                      : dr?.severity === 'medium' ? 'bg-amber-50 border-amber-300'
+                                      : 'bg-white border-slate-200'
+                                    }`}>
+                                      <span className="truncate mr-2 font-medium text-slate-800">
+                                        {dr ? '⚠️ ' : ''}{d.ingredient_name}
+                                      </span>
+                                      <span className="font-mono font-bold text-slate-900 whitespace-nowrap">
+                                        {d.count_quantity} <span className="font-normal text-slate-400">{d.unit}</span>
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             </div>
                           )}
                         </div>
@@ -1216,23 +1465,63 @@ export default function App() {
         </button>
       )}
 
-      {/* ── Submit Confirmation Modal (Fool-proofing gate) ─────────────── */}
+      {/* ── Strike 1: Mandatory Recount Popup (NO push-through; clears flagged entries) ── */}
+      {recountPopupItems && recountPopupItems.length > 0 && (
+        <div className="fixed inset-0 z-[70] bg-slate-900/70 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 space-y-3.5 max-h-[90vh] overflow-y-auto border-2 border-red-300">
+            <div className="text-center">
+              <div className="text-3xl mb-1">🔄</div>
+              <h3 className="text-base font-extrabold text-red-900">{t('recountTitle')}</h3>
+              <p className="text-xs text-slate-600 mt-1 leading-snug">{t('recountSubtitle')}</p>
+            </div>
+
+            <div className="max-h-56 overflow-y-auto space-y-2 pr-0.5">
+              {recountPopupItems.map(r => (
+                <div key={r.ingredientId} className="rounded-xl border border-red-200 bg-red-50/70 px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-slate-900">{r.ingredientName}</span>
+                    <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-extrabold text-[11px] uppercase shrink-0">
+                      {r.unit}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-red-800 font-medium mt-1 leading-snug">
+                    {r.baristaMsg}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <button
+              onClick={handleConfirmRecountClear}
+              className="w-full py-3.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-extrabold shadow-lg shadow-red-500/25 active:scale-[0.98] transition-all"
+            >
+              🔄 {t('recountClearBtn')} ({recountPopupItems.length})
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Submit Confirmation Modal (Strike 2 keeps entries + push-through; or All Good) ── */}
       {confirmOpen && (() => {
         const selStore = stores.find(s => s.store_id === selectedStoreId);
         const filledCountNow = ingredients.filter(i => counts[i.ingredient_id] !== undefined && counts[i.ingredient_id] !== '').length;
         const totalCount = ingredients.length;
+        const hasFlagged = auditRisks.flaggedItems.length > 0;
+        const willBePending = role !== 'manager' && hasFlagged;
         return (
           <div
             className="fixed inset-0 z-[60] bg-slate-900/60 flex items-center justify-center p-4"
             onClick={() => setConfirmOpen(false)}
           >
             <div
-              className="bg-white rounded-2xl shadow-2xl w-full max-w-xs p-5 space-y-3"
+              className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 space-y-3 max-h-[90vh] overflow-y-auto"
               onClick={e => e.stopPropagation()}
             >
               <div className="text-center">
-                <div className="text-3xl mb-1">✅</div>
-                <h3 className="text-base font-extrabold text-slate-900">{t('confirmTitle')}</h3>
+                <div className="text-3xl mb-1">{hasFlagged ? '⚠️' : '✅'}</div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  {willBePending ? t('recountStillFlaggedTitle') : t('confirmTitle')}
+                </h3>
               </div>
 
               <div className="bg-slate-50 rounded-xl px-4 py-3 space-y-1.5 text-sm">
@@ -1250,6 +1539,36 @@ export default function App() {
                 </div>
               </div>
 
+              {hasFlagged && filledCountNow > 0 && !dateBlocked && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2">
+                  <p className="text-xs font-extrabold text-amber-950">
+                    ⚠️ {willBePending ? t('recountStillFlaggedSubtitle') : `${t('confirmFlaggedHint')} (${auditRisks.flaggedItems.length})`}
+                  </p>
+                  <div className="max-h-40 overflow-y-auto space-y-1.5 pr-0.5">
+                    {auditRisks.flaggedItems.map(r => (
+                      <div key={r.ingredientId} className={`rounded-lg border px-2.5 py-1.5 text-[11px] bg-white ${r.severity === 'high' ? 'border-red-300 text-red-800' : 'border-amber-200 text-amber-900'}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900">{r.ingredientName}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px] uppercase shrink-0">{r.unit}</span>
+                        </div>
+                        <span className="block mt-0.5">{role === 'manager' ? r.managerMsg : r.baristaMsg}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {willBePending && (
+                    <p className="text-[11px] font-semibold text-amber-900 pt-1 border-t border-amber-200">
+                      ⏳ {t('pendingApprovalNote')}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {!hasFlagged && filledCountNow > 0 && !dateBlocked && role !== 'manager' && (
+                <p className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-center">
+                  ✓ {t('autoApproveNote')}
+                </p>
+              )}
+
               {filledCountNow === 0 ? (
                 <p className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-center">
                   {t('confirmEmpty')}
@@ -1266,7 +1585,7 @@ export default function App() {
                 }`}>
                   📅 {t('backdateWarn')} {lastAuditDate ? `(${lastAuditDate})` : ''}
                 </p>
-              ) : filledCountNow < totalCount ? (
+              ) : filledCountNow < totalCount && !hasFlagged ? (
                 <p className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-center">
                   {t('confirmIncomplete')}
                 </p>
@@ -1275,16 +1594,20 @@ export default function App() {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => setConfirmOpen(false)}
-                  className="py-3 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50 active:scale-[0.98] transition-all"
+                  className="py-3 rounded-xl border border-slate-300 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50 active:scale-[0.98] transition-all"
                 >
-                  {lang === 'ru' ? 'Отмена' : 'Cancel'}
+                  {hasFlagged ? t('fixValues') : (lang === 'ru' ? 'Отмена' : 'Cancel')}
                 </button>
                 <button
                   onClick={confirmSubmitAudit}
                   disabled={saving || filledCountNow === 0 || dateBlocked}
-                  className="py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-extrabold shadow-lg shadow-blue-500/25 active:scale-[0.98] transition-all"
+                  className={`py-3 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-extrabold shadow-lg active:scale-[0.98] transition-all ${
+                    willBePending
+                      ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-500/25'
+                      : 'bg-blue-600 hover:bg-blue-700 shadow-blue-500/25'
+                  }`}
                 >
-                  {saving ? t('saving') : `✓ ${t('confirmSubmit')}`}
+                  {saving ? t('saving') : (willBePending ? `⏳ ${t('recountPushThroughBtn')}` : `✓ ${t('confirmSubmit')}`)}
                 </button>
               </div>
             </div>

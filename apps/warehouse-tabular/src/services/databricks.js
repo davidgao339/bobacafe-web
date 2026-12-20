@@ -72,31 +72,30 @@ export function fetchLedgerDaily(token, warehouseId, storeCode) {
   return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
 }
 
-// WHS on-hand from the echelon-enforced view (warehouse rows only; store
-// screens can never see these). Same row shape the stores app derives from
-// view_store_stock.
-export function fetchCurrentInventory(token, warehouseId) {
+// Single flat fetch for WHS + all retail stores (on-hand, 14d consumption,
+// sparklines, variance windows, order_qty_raw) from view_inventory_summary.
+export function fetchInventorySummary(token, warehouseId) {
   const statement = `
-    SELECT 'WHS' AS store_code, ingredient_id, ingredient_name, unit, item_class,
-           audit_quantity, last_audit_id, CAST(last_audit_date AS STRING) AS last_audit_date,
-           net_movement_since_audit AS pos_consumption_since_audit,
-           po_receipts_since_audit,
-           current_on_hand, CAST(current_on_hand_as_of_date AS STRING) AS current_on_hand_as_of_date
-    FROM workspace.inventory_tabular.view_whs_stock
+    SELECT store_code, ingredient_id, ingredient_name, unit, item_class,
+           last_audit_id, CAST(last_audit_date AS STRING) AS last_audit_date,
+           last_audit_count, last_audit_count AS audit_quantity,
+           CAST(prev_audit_date AS STRING) AS prev_audit_date, prev_audit_count,
+           net_movement_since_audit, pos_consumption_since_audit, po_receipts_since_audit,
+           current_on_hand, CAST(current_on_hand_as_of_date AS STRING) AS current_on_hand_as_of_date,
+           consumed_14d, daily_avg, consumed_daily_14d,
+           sales_consumption_window, direct_consumption_window, adj_delta_window,
+           actual_consumed, unexplained_variance, variance_pct, order_qty_raw
+    FROM workspace.inventory_tabular.view_inventory_summary
   `
   return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
 }
 
-// Store-level 14d consumption + reorder stats (drives store transfer PO
-// suggestions and downstream demand for Warehouse supplier POs).
-export function fetchStockStats(token, warehouseId) {
+// 1-stop Data Quality alarms (unmapped POS, duplicate recipes/products, audit anomalies).
+export function fetchInventoryDq(token, warehouseId) {
   const statement = `
-    SELECT store_code, ingredient_id,
-           last_audit_date, last_audit_count, prev_audit_date, prev_audit_count,
-           current_on_hand, consumed_14d, daily_avg, consumed_daily_14d,
-           sales_consumption_window, direct_consumption_window, adj_delta_window,
-           actual_consumed, unexplained_variance, variance_pct, order_qty_raw
-    FROM workspace.inventory_tabular.view_stock_stats
+    SELECT issue_type, severity, entity_name, detail, metric_value, store_code, last_seen_date
+    FROM workspace.inventory_tabular.view_inventory_dq
+    ORDER BY severity ASC, issue_type ASC, entity_name ASC
   `
   return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
 }

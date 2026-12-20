@@ -87,7 +87,25 @@ export async function fetchIngredients() {
   return await queryLh(sql);
 }
 
-// ─── LAST AUDIT BASELINE ─────────────────────────────────────────────────────
+// ─── EXPECTED STOCK & LAST AUDIT BASELINE (for blind guardrails & manager review) ─
+
+export async function fetchStoreExpectedStock(storeId) {
+  const sql = `
+    SELECT ingredient_id, current_on_hand, last_audit_count, CAST(last_audit_date AS STRING) AS last_audit_date
+    FROM ${T('view_inventory_summary')}
+    WHERE store_id = ${Number(storeId)}
+  `;
+  const rows = await queryLh(sql);
+  const expected = {};
+  const lastAudit = {};
+  let lastDate = null;
+  for (const r of rows) {
+    if (r.current_on_hand != null) expected[r.ingredient_id] = Number(r.current_on_hand);
+    if (r.last_audit_count != null) lastAudit[r.ingredient_id] = Number(r.last_audit_count);
+    if (r.last_audit_date && (!lastDate || r.last_audit_date > lastDate)) lastDate = r.last_audit_date;
+  }
+  return { lastDate, expected, lastAudit };
+}
 
 export async function fetchLatestStoreAudit(storeId) {
   const sql = `
@@ -116,7 +134,9 @@ export async function fetchAuditForStoreAndDate(storeId, auditDate) {
   const sql = `
     SELECT audit_id, store_id, store_code, CAST(audit_date AS STRING) AS audit_date, audit_timestamp, status
     FROM ${T('fact_audit_headers')}
-    WHERE store_id = ${Number(storeId)} AND CAST(audit_date AS STRING) = '${esc(auditDate)}'
+    WHERE store_id = ${Number(storeId)}
+      AND CAST(audit_date AS STRING) = '${esc(auditDate)}'
+      AND status != 'rejected'
     ORDER BY audit_timestamp DESC
     LIMIT 1
   `;
@@ -173,10 +193,24 @@ export async function pushAuditToLakehouse(entries) {
   return true;
 }
 
-// ─── SAVE AUDIT (LAKEHOUSE PRIMARY) ──────────────────────────────────────────
+// ─── SAVE AUDIT (LAKEHOUSE PRIMARY — ENFORCES 1 AUDIT PER STORE PER DAY) ────
 
 export async function saveAudit({ auditId, storeId, storeCode, storeName, auditDate, auditTimestamp, status = 'approved', counts, ingredientNames = {} }) {
   let id = auditId;
+  let mergedCounts = { ...counts };
+
+  // Server-side / defense-in-depth 1-audit-per-store-per-day enforcement:
+  // If a non-rejected audit already exists for (storeId, auditDate) and caller didn't
+  // explicitly pass that auditId, reuse it and merge counts so duplicate same-day
+  // audits can never be created (even across multiple devices).
+  if (!id) {
+    const existing = await fetchAuditForStoreAndDate(storeId, auditDate);
+    if (existing?.header?.audit_id) {
+      id = existing.header.audit_id;
+      mergedCounts = { ...existing.counts, ...counts };
+    }
+  }
+
   if (!id) {
     const code = storeCode || 'AUD';
     const prefix = `${code}-`;
@@ -191,16 +225,19 @@ export async function saveAudit({ auditId, storeId, storeCode, storeName, auditD
 
   const timestamp = auditTimestamp || new Date().toISOString();
 
-  const activeEntries = Object.entries(counts)
-    .filter(([_, qty]) => qty !== '' && qty !== null && qty !== undefined && !isNaN(parseFloat(qty)))
+  const activeEntries = Object.entries(mergedCounts)
     .map(([ingId, qty]) => {
+      if (qty === '' || qty === null || qty === undefined) return null;
+      const num = Number(String(qty).trim().replace(',', '.'));
+      if (!Number.isFinite(num) || num < 0) return null;
       const numericId = parseInt(ingId, 10);
       return {
         ingredientId: numericId,
         name: ingredientNames[numericId] || '',
-        qty: parseFloat(qty),
+        qty: num,
       };
-    });
+    })
+    .filter(Boolean);
 
   await pushAuditToLakehouse({
     audits: [{

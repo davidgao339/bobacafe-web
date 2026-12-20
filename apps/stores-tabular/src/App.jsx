@@ -2,12 +2,13 @@ import { useState, useEffect, useMemo } from 'react'
 import { ConfigProvider, useConfig } from './context/ConfigContext'
 import { LanguageProvider, useLanguage } from './context/LanguageContext'
 import { BrowserRouter, Routes, Route, useNavigate, Navigate, useLocation } from 'react-router-dom'
-import { ClipboardList, Package, PlusCircle, Factory, RefreshCw, Settings, LogOut, Layers } from 'lucide-react'
+import { ClipboardList, Package, PlusCircle, Factory, RefreshCw, Settings, LogOut, Layers, BarChart3 } from 'lucide-react'
 import InventoryLevels from './pages/InventoryLevels'
 import PurchaseOrders from './pages/PurchaseOrders'
 import Adjustments from './pages/Adjustments'
 import Recipes from './pages/Recipes'
 import Ledger from './pages/Ledger'
+import Variance from './pages/Variance'
 import OzonDeliveries from './pages/OzonDeliveries'
 import SettingsModal from './components/SettingsModal'
 
@@ -190,6 +191,7 @@ function AppContent({ role, onLogout }) {
           <Route path="/adjustments" element={<Adjustments />} />
           <Route path="/recipes" element={<Recipes />} />
           <Route path="/ledger" element={<Ledger />} />
+          <Route path="/variance" element={<Variance />} />
           <Route path="/ozon" element={<OzonDeliveries />} />
         </Routes>
         {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
@@ -201,6 +203,7 @@ function AppContent({ role, onLogout }) {
         <NavItem to="/pos" icon={<ClipboardList className="w-5 h-5" />} label="Receive" />
         <NavItem to="/ozon" icon={<Package className="w-5 h-5" />} label="Ozon" />
         <NavItem to="/ledger" icon={<Settings className="w-5 h-5" />} label="Ledger" />
+        <NavItem to="/variance" icon={<BarChart3 className="w-5 h-5" />} label="Variance" />
         <NavItem to="/recipes" icon={<Settings className="w-5 h-5" />} label="Recipes" />
         <NavItem to="/adjustments" icon={<PlusCircle className="w-5 h-5" />} label="Adjust" />
       </nav>

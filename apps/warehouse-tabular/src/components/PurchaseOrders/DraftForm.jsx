@@ -27,7 +27,8 @@ export default function DraftForm({
   initialToLocation,
   stores,
   autoApplySuggested,
-  initialStatus
+  initialStatus,
+  statsLoading = false
 }) {
   const { t } = useLanguage()
   const [store,          setStore]          = useState(initialStore ?? stores?.[0] ?? '')
@@ -767,12 +768,12 @@ export default function DraftForm({
       <div className="px-6 py-4 border-t border-gray-100 bg-gray-50 flex items-center justify-between flex-wrap gap-4">
         <div className="flex items-center gap-4">
           <p className="text-xs text-gray-400">{t('po.suggestedNote')}</p>
-          <button onClick={() => {
+          <button disabled={statsLoading} onClick={() => {
             const filled = {}
             lines.forEach(l => { filled[`${store}:${l.id}`] = l.suggested })
             setQtys(filled)
-          }} className="text-xs text-blue-600 hover:text-blue-800 font-medium cursor-pointer">
-            {t('po.applySuggested')}
+          }} className="text-xs text-blue-600 hover:text-blue-800 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-wait">
+            {statsLoading ? 'Loading Lakehouse stats…' : t('po.applySuggested')}
           </button>
         </div>
         <div className="flex items-center gap-6">

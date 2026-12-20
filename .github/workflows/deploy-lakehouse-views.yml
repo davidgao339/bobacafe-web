@@ -1,0 +1,30 @@
+name: Deploy Lakehouse SQL Views
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/lakehouse_sql/*.sql"
+      - "scripts/deploy_views.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-views:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Deploy views to Databricks
+        env:
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          DATABRICKS_SQL_WAREHOUSE_ID: ${{ secrets.DATABRICKS_SQL_WAREHOUSE_ID || '959d56e804ae9b36' }}
+        run: python3 scripts/deploy_views.py

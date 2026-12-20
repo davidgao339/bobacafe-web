@@ -44,12 +44,15 @@ export function useCalcs() {
       return s?.current_on_hand != null ? r1(num(s.current_on_hand)) : 0
     }
 
-    const getDailyAvg = (store, id) => {
+    const getDailyAvgExact = (store, id) => {
       const s = stats(store, id)
-      return s?.daily_avg != null ? Math.max(0, r1(num(s.daily_avg))) : 0
+      if (s?.consumed_14d != null) return Math.max(0, num(s.consumed_14d) / 14)
+      return s?.daily_avg != null ? Math.max(0, num(s.daily_avg)) : 0
     }
 
-    const getConsumed7d = (store, id) => r1(getDailyAvg(store, id) * 7)
+    const getDailyAvg = (store, id) => r1(getDailyAvgExact(store, id))
+
+    const getConsumed7d = (store, id) => r1(getDailyAvgExact(store, id) * 7)
     const getSalesConsumption = (store, id) => r1(num(stats(store, id)?.sales_consumption_window))
     const getDirectConsumption = (store, id) => r1(num(stats(store, id)?.direct_consumption_window))
     const getAdjDelta = (store, id) => r1(num(stats(store, id)?.adj_delta_window))
@@ -62,7 +65,7 @@ export function useCalcs() {
       }
       const consumedPeriod = (days === 14 && s?.consumed_14d != null)
         ? num(s.consumed_14d)
-        : getDailyAvg(store, id) * days
+        : getDailyAvgExact(store, id) * days
       const rawNeeded = consumedPeriod * (1 + bufferPct / 100) - estimateCurrentStock(store, id)
       return roundOrderQty(rawNeeded, ing)
     }
