@@ -3,7 +3,7 @@ import { stores as STORES } from '@inventory/data/fakeData'
 import { fetchDatabricksSales } from '@inventory/services/api'
 // D1 retired — Lakehouse is the single source of truth; no-op stub disables all legacy D1 dual-writes.
 const queryD1 = () => Promise.resolve([])
-import { fetchCurrentInventory, fetchLh, fetchStockStats, LH_PUSH, runDatabricksSql, esc } from '../services/databricks'
+import { fetchCurrentInventory, fetchLedgerDaily, fetchLh, fetchStockStats, LH_PUSH, runDatabricksSql, esc } from '../services/databricks'
 import { useCalcs } from '../hooks/useInventoryCalcs'
 import SyncErrorToast from '@inventory/components/SyncErrorToast'
 
@@ -69,7 +69,11 @@ function lhPush(settings, sqls) {
   const token = settings?.token || ''
   const warehouseId = settings?.warehouseId || ''
   const run = () => sqls.reduce((p, s) => p.then(() => runDatabricksSql(token, warehouseId, s)), Promise.resolve())
-  return run().catch(err => {
+  return run()
+    .then(() => {
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('lh-views-refresh'))
+    })
+    .catch(err => {
     console.error('LH push failed:', err)
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('d1-sync-error', {
@@ -368,6 +372,7 @@ export function ConfigProvider({ children }) {
           warehouseOnly: Boolean(i.warehouseOnly),
           itemClass: i.itemClass || null,
           productId: i.productId != null ? Number(i.productId) : null,
+          packagingIngredientId: i.packagingIngredientId != null ? Number(i.packagingIngredientId) : null,
           costPerUnit: i.costPerUnit != null ? Number(i.costPerUnit) : (i.lastPurchaseCost != null ? Number(i.lastPurchaseCost) : 0),
           lastPurchaseCost: i.lastPurchaseCost != null ? Number(i.lastPurchaseCost) : 0,
           wacCost30d: i.wacCost30d != null ? Number(i.wacCost30d) : 0,
@@ -611,19 +616,87 @@ export function ConfigProvider({ children }) {
   // consumer of it (PO suggestions, Inventory Levels, Ledger) — uses the view
   // value first, falling back to the local audit+tx calc only for pairs the
   // view doesn't cover (e.g. never-audited ingredients).
+  const [lhRefreshTick, setLhRefreshTick] = useState(0)
+  const refreshLhViews = useCallback(() => setLhRefreshTick(n => n + 1), [])
+  useEffect(() => {
+    const onRefresh = () => setLhRefreshTick(n => n + 1)
+    window.addEventListener('lh-views-refresh', onRefresh)
+    return () => window.removeEventListener('lh-views-refresh', onRefresh)
+  }, [])
+
   useEffect(() => {
     let cancelled = false
-    setLhAllRows(null)
-    setLhStatsRows(null)
-    if (!settings?.token || !settings?.warehouseId) return
-    fetchCurrentInventory(settings.token, settings.warehouseId)
+    const token = settings?.token || ''
+    const warehouseId = settings?.warehouseId || ''
+    const reportViewErr = (label, err) => {
+      console.error(`${label} fetch failed`, err)
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('d1-sync-error', {
+          detail: {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            channel: 'lakehouse',
+            sql: label,
+            message: err?.message || String(err),
+            timestamp: new Date().toLocaleTimeString(),
+            retry: refreshLhViews,
+          },
+        }))
+      }
+    }
+    fetchCurrentInventory(token, warehouseId)
       .then(rows => { if (!cancelled) setLhAllRows(rows || []) })
-      .catch(err => console.error('Lakehouse balances fetch failed', err))
-    fetchStockStats(settings.token, settings.warehouseId)
+      .catch(err => reportViewErr('view_store_stock', err))
+    fetchStockStats(token, warehouseId)
       .then(rows => { if (!cancelled) setLhStatsRows(rows || []) })
-      .catch(err => console.error('Lakehouse stats fetch failed', err))
+      .catch(err => reportViewErr('view_stock_stats', err))
     return () => { cancelled = true }
-  }, [settings?.token, settings?.warehouseId])
+  }, [settings?.token, settings?.warehouseId, lhRefreshTick, refreshLhViews])
+
+  // ─── Store-wide Daily Ledger cache + background prefetch ──────────────────
+  // Fetches all ingredients for a store in 1 query and caches by ingredient_id
+  // so clicking items in Daily Ledger is instant (0 ms).
+  const [lhLedgerCache, setLhLedgerCache] = useState({})
+  const ledgerInFlightRef = useRef({})
+  const ledgerCacheRef = useRef({})
+  ledgerCacheRef.current = lhLedgerCache
+
+  const refreshLedgerStore = useCallback((storeCode, force = false) => {
+    if (!storeCode) return
+    if (!force && (ledgerInFlightRef.current[storeCode] || ledgerCacheRef.current[storeCode]?.byIngredient)) return
+    ledgerInFlightRef.current[storeCode] = true
+    setLhLedgerCache(prev => ({
+      ...prev,
+      [storeCode]: { ...(prev[storeCode] || {}), loading: true, error: null },
+    }))
+    const token = settingsRef.current?.token || ''
+    const warehouseId = settingsRef.current?.warehouseId || ''
+    fetchLedgerDaily(token, warehouseId, storeCode)
+      .then(rows => {
+        const byIngredient = {}
+        for (const r of rows || []) {
+          const k = String(r.ingredient_id)
+          ;(byIngredient[k] ??= []).push(r)
+        }
+        setLhLedgerCache(prev => ({
+          ...prev,
+          [storeCode]: { byIngredient, loading: false, error: null },
+        }))
+      })
+      .catch(err => {
+        console.error(`Lakehouse daily ledger fetch failed (${storeCode})`, err)
+        setLhLedgerCache(prev => ({
+          ...prev,
+          [storeCode]: { ...(prev[storeCode] || {}), loading: false, error: err?.message || String(err) },
+        }))
+      })
+      .finally(() => { delete ledgerInFlightRef.current[storeCode] })
+  }, [])
+
+  // Background prefetch after initial load; force-refresh after writes.
+  useEffect(() => {
+    if (!isD1Loaded || !selectedStoreCode) return
+    refreshLedgerStore(selectedStoreCode, lhRefreshTick > 0)
+  }, [isD1Loaded, selectedStoreCode, lhRefreshTick, refreshLedgerStore])
 
   // Raw view rows for the selected store, keyed by ingredient_id (Ledger shape).
   const lhBalances = useMemo(() => {
@@ -1464,29 +1537,8 @@ export function ConfigProvider({ children }) {
     return { upToDate: false, newRows: newRows.length, fromDate, toDate }
   }, [salesCache])
 
-  // Auto-refresh POS sales on load so PO suggestions have data with no manual
-  // step. refreshSales is otherwise dead code in this app: a fresh browser has
-  // an empty IndexedDB cache, sales stays [] and every suggestion is 0.
-  // Fetches from the day after lastRefreshDate — or the last 60 days when the
-  // cache is empty — through today. The Statement API aggregates by date, so
-  // re-pulling the boundary day is safe (the merge dedups by key).
-  const autoSalesRef = useRef(false)
-  const refreshSalesRef = useRef(refreshSales)
-  refreshSalesRef.current = refreshSales
-  useEffect(() => {
-    if (autoSalesRef.current) return
-    if (!isD1Loaded || !salesCacheLoaded) return
-    if (!settings?.token || !settings?.warehouseId) return
-    autoSalesRef.current = true
-    const today = new Date().toISOString().slice(0, 10)
-    const last = salesCache?.lastRefreshDate
-    const cut = new Date((last || today) + 'T12:00:00')
-    if (!last) cut.setDate(cut.getDate() - 60)
-    const fromDate = cut.toISOString().slice(0, 10)
-    if (fromDate > today) return
-    refreshSalesRef.current(settings.token, settings.warehouseId, fromDate, today)
-      .catch(err => console.error('Auto sales refresh failed (suggestions will be 0):', err))
-  }, [isD1Loaded, salesCacheLoaded, settings?.token, settings?.warehouseId, salesCache?.lastRefreshDate])
+  // POS consumption & PO suggestions come from Databricks view_stock_stats;
+  // refreshSales remains available for manual refresh if needed.
 
   // Removed cloud backups logic, D1 is now the source of truth
   const exportConfig = useCallback(() => {
@@ -1654,7 +1706,7 @@ export function ConfigProvider({ children }) {
       sales, posWaste, usingLiveData, salesCache, clearSalesCache,
       stores, visibleStores, suppressedStores, selectedStore, setSelectedStore, selectedStoreCode, toggleStoreVisibility: () => {},
       settings, saveSettings, updateOzonMapping, refreshSales,
-      lhBalances, lhBalancesByStore, lhStats, lhConnected: Boolean(settings?.token && settings?.warehouseId),
+      lhBalances, lhBalancesByStore, lhStats, lhLedgerCache, refreshLedgerStore, refreshLhViews, lhConnected: Boolean(lhAllRows || lhStatsRows),
       dataSource: 'lakehouse',
       reportFrom, reportTo,
       exportConfig, importConfig,

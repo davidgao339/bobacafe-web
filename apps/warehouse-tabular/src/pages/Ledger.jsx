@@ -3,15 +3,13 @@ import { useSearchParams } from 'react-router-dom'
 import { useConfig, useCalcs } from '../context/ConfigContext'
 import { useLanguage } from '../context/LanguageContext'
 import { getProductType } from '@inventory/utils/productTypes'
-import { fetchLedgerDaily } from '../services/databricks'
 const r1 = n => Math.round(n * 10) / 10
 const todayStr = () => new Date().toISOString().slice(0, 10)
 
 export default function DailyLedger({ initialIngredientId }) {
-  const { config, sales, posWaste, data, reportFrom, reportTo, settings } = useConfig()
+  const { config, reportFrom, lhLedgerCache, refreshLedgerStore } = useConfig()
   const calcs = useCalcs()
   const { t } = useLanguage()
-  const { recipes } = config
   const [searchParams, setSearchParams] = useSearchParams()
 
   const selectedStore = 'Warehouse'
@@ -29,19 +27,16 @@ export default function DailyLedger({ initialIngredientId }) {
   const [search,        setSearch]        = useState('')
   const [expandedDate,  setExpandedDate]  = useState(null)
 
-  // ── Lakehouse daily ledger (single source of truth) ────────────────────────
-  // view_ledger_daily serves one row per day (day aggregates + ending balance +
-  // details_json of the day's events) — the app only reshapes and renders.
-  const [lhDaily, setLhDaily] = useState(null)
+  // ── Lakehouse daily ledger (store-wide cached view_ledger_daily) ───────────
+  const storeLedger = lhLedgerCache?.['WHS']
+  const lhDailyLoading = Boolean(storeLedger?.loading)
+  const lhDailyError = storeLedger?.error || null
+  const lhDailyRows = (storeLedger?.byIngredient && selectedIdState != null)
+    ? (storeLedger.byIngredient[String(selectedIdState)] ?? [])
+    : null
   useEffect(() => {
-    let cancelled = false
-    setLhDaily(null)
-    if (!selectedIdState) return
-    fetchLedgerDaily(settings?.token || '', settings?.warehouseId || '', 'WHS', selectedIdState)
-      .then(rows => { if (!cancelled) setLhDaily({ ingredientId: selectedIdState, rows }) })
-      .catch(err => console.error('Lakehouse daily ledger fetch failed; using local ledger', err))
-    return () => { cancelled = true }
-  }, [settings?.token, settings?.warehouseId, selectedIdState])
+    refreshLedgerStore('WHS')
+  }, [refreshLedgerStore])
 
   // Sync state to URL
   useEffect(() => {
@@ -91,9 +86,8 @@ export default function DailyLedger({ initialIngredientId }) {
     if (!selectedId) return { auditInfo: null, ledgerRows: [] }
 
     // ── Lakehouse path (authoritative): day rows from view_ledger_daily ──────
-    // (ignored while the fetch belongs to a previously selected ingredient)
-    if (lhDaily && String(lhDaily.ingredientId) === String(selectedId)) {
-      const lhRows = lhDaily.rows
+    if (lhDailyRows) {
+      const lhRows = lhDailyRows
       if (lhRows.length === 0) return { auditInfo: null, ledgerRows: [] }
 
       // Reshape the view's rows to the renderer shape; details_json holds the
@@ -160,197 +154,8 @@ export default function DailyLedger({ initialIngredientId }) {
       }
     }
 
-    // All audits for this ingredient at this store, oldest first
-    const storeAudits = [...data.audits]
-      .filter(a => a.store === selectedStore && a.counts[selectedId] != null)
-      .sort((a, b) => a.date.localeCompare(b.date))
-
-    // Baseline: last audit at or before `from`
-    const baseAudit = storeAudits.length > 0 
-      ? ([...storeAudits].filter(a => a.date <= from).pop() ?? null)
-      : null
-
-    const startDate = baseAudit?.date ?? from
-    const base      = baseAudit?.counts[selectedId] ?? 0
-
-    const baseAuditTime = baseAudit
-      ? ((baseAudit.timestamp && baseAudit.timestamp.startsWith(startDate)) ? baseAudit.timestamp : `${startDate}T23:59:59`)
-      : '0000-00-00T00:00:00'
-
-    // Build per-day activity map
-    const byDate = {}
-    const ensure = d => { if (!byDate[d]) byDate[d] = { details: [] } }
-
-    sales
-      .filter(s => s.store === selectedStore && s.date >= startDate)
-      .forEach(s => {
-        const time = `${s.date}T23:59:58`
-        if (time <= baseAuditTime) return
-        const consumed = s.quantity * (recipes[s.product]?.[selectedId] ?? 0)
-        if (!consumed) return
-        ensure(s.date)
-        if (consumed < 0) {
-          byDate[s.date].details.push({ kind: 'return', product: s.product, soldQty: Math.abs(s.quantity), qty: r1(Math.abs(consumed)), time })
-        } else {
-          byDate[s.date].details.push({ kind: 'sale', product: s.product, soldQty: s.quantity, consumed: r1(consumed), time })
-        }
-      })
-
-    posWaste
-      .filter(s => s.store === selectedStore && s.date >= startDate)
-      .forEach(s => {
-        const time = `${s.date}T23:59:58`
-        if (time <= baseAuditTime) return
-        const consumed = s.quantity * (recipes[s.product]?.[selectedId] ?? 0)
-        if (!consumed) return
-        ensure(s.date)
-        byDate[s.date].details.push({ kind: 'waste', product: s.product, soldQty: s.quantity, consumed: r1(consumed), time })
-      })
-
-    const getPoTime = (poId) => {
-      const po = data.purchaseOrders.find(p => p.id === poId)
-      return po?.receivedAt ?? (po?.receivedDate ? `${po.receivedDate}T12:00:00` : '9999-12-31T23:59:59')
-    }
-
-    data.transactions
-      .filter(t => t.ingredientId === selectedId && t.store === selectedStore && t.date >= startDate)
-      .forEach(t => {
-        let time = t.timestamp ? t.timestamp.replace(' ', 'T') : `${t.date}T12:00:00`
-        if (t.type === 'adjustment' && t.poId) time = getPoTime(t.poId)
-        if (time <= baseAuditTime) return
-
-        ensure(t.date)
-        if (t.type === 'adjustment') {
-          const po = t.poId ? data.purchaseOrders.find(p => p.id === t.poId) : null
-          const isTransfer = po && po.fromLocation && po.toLocation
-
-          if (t.quantity < 0 && t.poId) {
-            byDate[t.date].details.push({ kind: 'transfer-out', qty: Math.abs(t.quantity), poId: t.poId, time })
-          } else if (t.quantity > 0 && t.poId) {
-            if (isTransfer) {
-              byDate[t.date].details.push({ kind: 'transfer-in', qty: t.quantity, poId: t.poId, time })
-            }
-            // If not a transfer, skip pushing here, it is handled by the data.purchaseOrders loop
-          } else {
-            byDate[t.date].details.push({ kind: 'adjustment', qty: t.quantity, adjId: t.poId, time })
-          }
-        } else if (t.type === 'production') {
-          if (t.quantity > 0) {
-            byDate[t.date].details.push({ kind: 'production-yield', qty: t.quantity, prodId: t.poId, product: t.reason, time })
-          } else {
-            byDate[t.date].details.push({ kind: 'production-usage', qty: Math.abs(t.quantity), prodId: t.poId, product: t.reason, time })
-          }
-        } else {
-          byDate[t.date].details.push({ kind: t.type, qty: t.quantity, time })
-        }
-      })
-
-    data.purchaseOrders
-      .filter(po =>
-        po.store === selectedStore &&
-        (po.status === 'received' || po.status === 'partially_received') &&
-        !(po.fromLocation && po.toLocation)
-      )
-      .forEach(po => {
-        const time = po.receivedAt ?? (po.receivedDate ? `${po.receivedDate}T12:00:00` : '9999-12-31T23:59:59')
-        if (time <= baseAuditTime) return
-        const d = po.receivedDate ?? time.slice(0, 10)
-        if (d < startDate) return
-
-        const line = po.lines.find(l => l.ingredientId === selectedId)
-        if (!line) return
-        const qty = po.status === 'partially_received' ? (line.received ?? 0) : (line.received ?? line.ordered ?? 0)
-        if (!qty) return
-
-        ensure(d)
-        byDate[d].details.push({ kind: 'po', poId: po.id, qty, time })
-      })
-
-    const auditsByDate = new Map(
-      storeAudits
-        .filter(a => a.date >= startDate && ((a.timestamp && a.timestamp.startsWith(a.date)) ? a.timestamp : `${a.date}T23:59:59`) > baseAuditTime)
-        .map(a => [a.date, a])
-    )
-
-    const allDates = [
-      ...new Set([startDate, ...Object.keys(byDate), ...[...auditsByDate.keys()], today])
-    ].sort()
-
-    let running = base
-    const allRows = []
-
-    for (const d of allDates) {
-      if (d < startDate) continue
-      
-      const dayData = byDate[d] ?? { details: [] }
-      const details = [...dayData.details]
-      
-      if (auditsByDate.has(d)) {
-        const audit = auditsByDate.get(d)
-        details.push({
-          kind: 'audit',
-          count: audit.counts[selectedId] ?? 0,
-          time: (audit.timestamp && audit.timestamp.startsWith(d)) ? audit.timestamp : `${d}T23:59:59`
-        })
-      }
-
-      details.sort((a, b) => a.time.localeCompare(b.time))
-
-      let dayUsage = 0
-      let dayReceived = 0
-      let dayTransferOut = 0
-      let dayAuditAdj = null
-
-      for (const ev of details) {
-        if (ev.kind === 'audit') {
-          const adj = r1(ev.count - running)
-          ev.adj = adj
-          dayAuditAdj = dayAuditAdj === null ? adj : r1(dayAuditAdj + adj)
-          running = ev.count
-        } else if (ev.kind === 'po' || ev.kind === 'transfer-in') {
-          running = r1(running + ev.qty)
-          dayReceived = r1(dayReceived + ev.qty)
-        } else if (ev.kind === 'transfer-out') {
-          running = r1(running - ev.qty)
-          dayTransferOut = r1(dayTransferOut + ev.qty)
-        } else if (ev.kind === 'sale' || ev.kind === 'waste' || ev.kind === 'production-usage') {
-          running = r1(running - (ev.consumed ?? ev.qty))
-          dayUsage = r1(dayUsage + (ev.consumed ?? ev.qty))
-        } else if (ev.kind === 'return') {
-          running = r1(running + ev.qty)
-          dayUsage = r1(dayUsage - ev.qty)
-        } else if (ev.kind === 'adjustment' || ev.kind === 'production-yield') {
-          running = r1(running + ev.qty)
-          dayReceived = r1(dayReceived + ev.qty)
-        } else {
-          running = r1(running - ev.qty)
-          dayUsage = r1(dayUsage + ev.qty)
-        }
-      }
-
-      allRows.push({
-        date: d,
-        usage: dayUsage,
-        received: dayReceived,
-        transferOut: dayTransferOut,
-        auditAdj: dayAuditAdj,
-        ending: running,
-        details
-      })
-    }
-
-    const displayRows = allRows
-      .filter(r =>
-        r.date >= from && r.date <= to &&
-        (r.usage !== 0 || r.details.length > 0 || r.received !== 0 || r.transferOut > 0 || r.auditAdj !== null || r.date === today)
-      )
-      .reverse()
-
-    return {
-      auditInfo: { date: startDate, base, isAssumed: !baseAudit },
-      ledgerRows: displayRows,
-    }
-  }, [selectedId, selectedStore, data, sales, posWaste, recipes, from, to, today, lhDaily])
+    return { auditInfo: null, ledgerRows: [] }
+  }, [selectedId, from, to, today, lhDailyRows])
 
   const selectedIng = config.ingredients.find(i => i.id === selectedId)
 
@@ -362,10 +167,17 @@ export default function DailyLedger({ initialIngredientId }) {
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">{t('ledger.title')}</h1>
           <p className="text-sm text-gray-500 mt-0.5">{t('ledger.subtitle')}</p>
-          <span className={`mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium w-fit ${lhDaily && String(lhDaily.ingredientId) === String(selectedId) ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`} title={lhDaily ? 'view_ledger_daily' : 'Local D1 computation — lakehouse not connected'}>
-            <span className={`w-1.5 h-1.5 rounded-full ${lhDaily && String(lhDaily.ingredientId) === String(selectedId) ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-            {lhDaily && String(lhDaily.ingredientId) === String(selectedId) ? 'Lakehouse' : 'Локальный D1'}
-          </span>
+          <div className="mt-1 flex items-center gap-2">
+            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium w-fit ${lhDailyError ? 'bg-red-50 text-red-700 border border-red-200' : lhDailyLoading ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`} title={lhDailyError || 'view_ledger_daily'}>
+              <span className={`w-1.5 h-1.5 rounded-full ${lhDailyError ? 'bg-red-500' : lhDailyLoading ? 'bg-blue-500 animate-pulse' : 'bg-emerald-500'}`} />
+              {lhDailyError ? 'Ошибка Lakehouse' : lhDailyLoading ? 'Загрузка…' : 'Lakehouse'}
+            </span>
+            {lhDailyError && (
+              <button onClick={() => refreshLedgerStore('WHS', true)} className="text-xs text-blue-600 hover:underline cursor-pointer">
+                Повторить
+              </button>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-2">

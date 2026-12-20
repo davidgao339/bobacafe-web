@@ -86,11 +86,11 @@ export default function DraftForm({
       return map
     }
     if (autoApplySuggested) {
-      const st = initialStore ?? stores?.[0] ?? ''
+      const st = initialToLocation ?? initialStore ?? stores?.[0] ?? ''
       const map = {}
       ingredients.forEach(p => {
         const s = getOrderQty(st, p.id, 7)
-        if (s > 0) map[`${st}:${p.id}`] = s
+        if (s > 0) map[`${initialStore ?? stores?.[0] ?? ''}:${p.id}`] = s
       })
       return map
     }
@@ -144,7 +144,7 @@ export default function DraftForm({
 
   const lines = ingredients.map(p => {
     const key = `${store}:${p.id}`
-    const suggested = isSupplierPurchase ? 0 : getOrderQty(store, p.id, days, bufferPct)
+    const suggested = getOrderQty(toLocation || store, p.id, days, bufferPct)
     const qty = key in qtys ? qtys[key] : (initialLines ? (originalIds.has(p.id) ? (initialLines.find(l => l.ingredientId === p.id)?.ordered ?? 0) : 0) : 0)
     const received = key in receivedQtys ? receivedQtys[key] : (initialLines ? (initialLines.find(l => l.ingredientId === p.id)?.received ?? qty) : qty)
     const unitCost = key in unitCosts ? unitCosts[key] : (initialLines?.find(l => l.ingredientId === p.id)?.unitCost ?? (p.effectiveUnitCost || p.wacCost30d || p.lastPurchaseCost || p.costPerUnit || ''))

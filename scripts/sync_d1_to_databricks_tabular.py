@@ -363,7 +363,7 @@ def _merge_condition(keys):
     """ON t.k = s.k pairs; NULLable single keys use equality only."""
     return " AND ".join(f"t.{k} = src.{k}" for k in keys)
 
-def batch_merge(table_name: str, columns: list, rows: list, merge_keys: list, batch_size: int = 400):
+def batch_merge(table_name: str, columns: list, rows: list, merge_keys: list, batch_size: int = 400, preserve_cols: list = None):
     if not rows:
         print(f"  No rows to merge into {table_name}")
         return 0
@@ -373,6 +373,15 @@ def batch_merge(table_name: str, columns: list, rows: list, merge_keys: list, ba
     # relation ("COLUMN_ALIASES_NOT_ALLOWED"), so wrap VALUES in a subquery
     # and expose named columns via the SELECT list instead.
     proj = ", ".join(f"col{n + 1} AS {name}" for n, name in enumerate(columns))
+    if preserve_cols:
+        preserve = set(preserve_cols)
+        set_clause = ", ".join(
+            f"{c} = COALESCE(src.{c}, t.{c})" if c in preserve else f"{c} = src.{c}"
+            for c in columns if c not in merge_keys
+        )
+        update_clause = f"WHEN MATCHED THEN UPDATE SET {set_clause}"
+    else:
+        update_clause = "WHEN MATCHED THEN UPDATE SET *"
     for i in range(0, total, batch_size):
         batch = rows[i:i + batch_size]
         values_list = []
@@ -383,7 +392,7 @@ def batch_merge(table_name: str, columns: list, rows: list, merge_keys: list, ba
             f"MERGE INTO {table_name} AS t USING "
             f"(SELECT {proj} FROM (VALUES {', '.join(values_list)}) AS v) AS src "
             f"ON {on} "
-            f"WHEN MATCHED THEN UPDATE SET * "
+            f"{update_clause} "
             f"WHEN NOT MATCHED THEN INSERT *"
         )
         run_databricks_sql(sql)
@@ -633,7 +642,8 @@ def main():
         table_ingredients,
         ["ingredient_id", "ingredient_name", "unit", "product_type", "supplier_id", "supplier_name", "is_warehouse_only", "is_hidden", "cost_per_unit", "last_purchase_cost", "last_purchase_date", "item_class", "product_id", "packaging_ingredient_id"],
         ingredient_rows,
-        merge_keys=["ingredient_id"]
+        merge_keys=["ingredient_id"],
+        preserve_cols=["packaging_ingredient_id"]
     )
 
     # ─── TABLE 3: dim_cook_unit_pay ──────────────────────────────────────────
@@ -970,80 +980,26 @@ def main():
     except Exception as e:
         print(f"  ⚠ fact_inventory_balance skipped ({str(e)[:200]}) — views below still deploy")
 
-    # ─── TABLE 11 & 12: REAL-TIME WAC & RECIPE COGS VIEWS ────────────────────
-    print("\n[Step 11/11] Ensuring real-time WAC & Recipe COGS views are active...")
+    # ─── TABLE 11 & 12: REAL-TIME WAC & LAKEHOUSE SQL VIEWS ──────────────────
+    print("\n[Step 11/11] Deploying Lakehouse SQL views in dependency order...")
     view_wac = f"{TARGET_SCHEMA}.view_ingredient_wac_30d"
-    run_databricks_sql(f"""
-    CREATE OR REPLACE VIEW {view_wac} AS
-    WITH po_ranked AS (
-        SELECT 
-            l.ingredient_id,
-            l.received_quantity,
-            l.unit_cost,
-            h.received_date,
-            ROW_NUMBER() OVER (PARTITION BY l.ingredient_id ORDER BY h.received_date DESC) AS rn
-        FROM {table_po_lines} l
-        JOIN {table_pos} h ON l.po_id = h.po_id
-        WHERE h.status = 'received' 
-          AND l.received_quantity > 0 
-          AND l.unit_cost > 0
-    ),
-    wac_30d AS (
-        SELECT 
-            ingredient_id,
-            ROUND(SUM(received_quantity * unit_cost) / SUM(received_quantity), 4) AS wac_30d,
-            SUM(received_quantity) AS units_30d,
-            COUNT(*) AS po_count_30d
-        FROM po_ranked
-        WHERE received_date >= date_sub(current_date(), 30)
-        GROUP BY ingredient_id
-    ),
-    last_po AS (
-        SELECT 
-            ingredient_id,
-            unit_cost AS last_purchase_cost,
-            received_date AS last_purchase_date
-        FROM po_ranked
-        WHERE rn = 1
-    )
-    SELECT 
-        i.ingredient_id,
-        i.ingredient_name,
-        i.unit,
-        i.supplier_id,
-        i.supplier_name,
-        i.product_type,
-        i.is_warehouse_only,
-        i.is_hidden,
-        COALESCE(i.cost_per_unit, 0.0) AS manual_catalog_cost,
-        w.wac_30d,
-        w.units_30d,
-        w.po_count_30d,
-        lp.last_purchase_cost,
-        lp.last_purchase_date,
-        CASE 
-            WHEN w.wac_30d IS NOT NULL THEN '30d_wac'
-            WHEN lp.last_purchase_cost IS NOT NULL THEN 'last_purchase'
-            WHEN i.cost_per_unit > 0 THEN 'manual_catalog'
-            ELSE 'unpriced'
-        END AS cost_source,
-        COALESCE(w.wac_30d, lp.last_purchase_cost, i.cost_per_unit, 0.0) AS effective_unit_cost
-    FROM {table_ingredients} i
-    LEFT JOIN wac_30d w ON i.ingredient_id = w.ingredient_id
-    LEFT JOIN last_po lp ON i.ingredient_id = lp.ingredient_id
-    """)
 
     # Lakehouse SQL views (POS depletion DAG + ledger + stock stats + costing DAG).
     # Deployed in dependency order from scripts/lakehouse_sql/ (single source of truth).
     lakehouse_sql_dir = Path(__file__).resolve().parent / "lakehouse_sql"
     for sql_name in (
+        "table_dim_product_alias.sql",
         "view_pos_sales_resolved.sql",
+        "view_inventory_movements.sql",
         "view_current_inventory.sql",
+        "view_store_stock.sql",
+        "view_whs_stock.sql",
         "view_inventory_events_last_audit.sql",
         "view_ledger_daily.sql",
         "view_stock_stats.sql",
         "view_pos_sales_unmapped_dq.sql",
         "view_production_boms.sql",
+        "view_ingredient_wac_30d.sql",
         "view_item_unit_cost.sql",
         "view_product_recipe_cogs.sql",
     ):

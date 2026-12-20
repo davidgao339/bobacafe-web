@@ -21,7 +21,7 @@ function Sparkline({ values }) {
 
 export default function InventoryLevels() {
   const navigate = useNavigate()
-  const { config, data, lhBalancesByStore } = useConfig()
+  const { config, data, lhBalancesByStore, lhStats } = useConfig()
   const { estimateCurrentStock, getDailyAvg, getLastAudit, getOrderQty } = useCalcs()
   const { t } = useLanguage()
   
@@ -68,7 +68,7 @@ export default function InventoryLevels() {
                    : daily > 0 && daysLeft < 1 ? 'critical'
                    : daily > 0 && daysLeft < 3 ? 'low'
                    : 'ok'
-    return { qty: Math.max(0, qty), daily, daysLeft, status, hasData }
+    return { qty, daily, daysLeft, status, hasData }
   }
 
   // ── Shared header ────────────────────────────────────────────────────────────
@@ -82,22 +82,15 @@ export default function InventoryLevels() {
     const lastAudit = getLastAudit(store)
     const auditLabel = lastAudit ? t('levels.lastAudit', { date: lastAudit.date }) : t('levels.noAudit')
 
-    // Last-7-day usage per ingredient per day, for the sparkline column
-    const sparkTo    = new Date().toLocaleDateString('en-CA')
-    const sparkDates = [...Array(7)].map((_, i) => {
-      const d = new Date(sparkTo + 'T12:00:00'); d.setDate(d.getDate() - (6 - i))
-      return d.toISOString().slice(0, 10)
-    })
-    const txByDateIng = {}
-    data.transactions
-      .filter(t => t.store === store && t.date >= sparkDates[0] && t.date <= sparkTo && t.type !== 'adjustment')
-      .forEach(t => {
-        const amt = t.type === 'production' ? (t.quantity < 0 ? -t.quantity : 0) : t.quantity
-        if (amt > 0) {
-          ;(txByDateIng[t.date] ??= {})[t.ingredientId] = (txByDateIng[t.date][t.ingredientId] || 0) + amt
-        }
-      })
-    const sparkFor = (ingId) => sparkDates.map(d => txByDateIng[d]?.[ingId] ?? 0)
+    // 14-day daily usage sparkline from Databricks view_stock_stats.
+    const emptySpark = Array(14).fill(0)
+    const sparkFor = (ingId) => {
+      const arr = lhStats?.[store]?.[ingId]?.consumed_daily_14d
+      if (arr != null) {
+        try { return JSON.parse(arr).map(Number) } catch { /* empty */ }
+      }
+      return emptySpark
+    }
 
     const rows = ingredients
       .filter(ing => !q || ing.name.toLowerCase().includes(q))
@@ -221,7 +214,7 @@ export default function InventoryLevels() {
                   <th className="px-5 py-3 font-medium cursor-pointer select-none hover:text-gray-700 w-full" onClick={() => handleSort('name')}>{t('common.ingredient')}{si('name')}</th>
                   <th className="px-4 py-3 font-medium text-right cursor-pointer select-none hover:text-gray-700 whitespace-nowrap" onClick={() => handleSort('qty')}>{t('levels.estStock')}{si('qty')}</th>
                   <th className="px-4 py-3 font-medium text-right whitespace-nowrap">{t('levels.colDaily')}</th>
-                  <th className="px-4 py-3 font-medium text-center whitespace-nowrap">{t('levels.col7d')}</th>
+                  <th className="px-4 py-3 font-medium text-center whitespace-nowrap">14 days</th>
                   <th className="px-4 py-3 font-medium text-right whitespace-nowrap">{t('levels.daysLeft')}</th>
                   <th className="px-4 py-3 font-medium text-right cursor-pointer select-none hover:text-gray-700 whitespace-nowrap" onClick={() => handleSort('order')}>{t('levels.colOrder')}{si('order')}</th>
                   <th className="px-4 py-3 font-medium whitespace-nowrap">{t('common.status')}</th>

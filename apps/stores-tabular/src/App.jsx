@@ -99,10 +99,9 @@ function AppRoot() {
 
 function AppContent({ role, onLogout }) {
   const navigate = useNavigate()
-  const { config, stores, selectedStore, setSelectedStore, settings, sales, lhBalances } = useConfig()
+  const { config, stores, selectedStore, setSelectedStore, sales, lhBalances, lhConnected } = useConfig()
   const hasData = (config.ingredients ?? []).length > 0
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const lhConnected = Boolean(settings?.token && settings?.warehouseId)
 
   // "Live data as of": the latest date covered by the loaded data — the newest
   // POS sales row and the lakehouse view's current_on_hand_as_of_date.
@@ -139,18 +138,18 @@ function AppContent({ role, onLogout }) {
   return (
     <div className="flex flex-col h-screen bg-gray-50 pb-16">
       {/* Mobile Header */}
-      <header className="flex items-center justify-between px-4 py-3 bg-white border-b border-gray-200">
-        <div className="flex items-center gap-2">
-          <Factory className="w-5 h-5 text-blue-600" />
-          <span className="font-semibold text-gray-900 text-sm">Stores &amp; Purchase Order</span>
+      <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-white border-b border-gray-200">
+        <div className="flex items-center gap-2 min-w-0">
+          <Factory className="w-5 h-5 text-blue-600 flex-shrink-0" />
+          <span className="font-semibold text-gray-900 text-sm truncate">Stores &amp; PO</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {dataAsOf && (
             <span
               title={lhConnected
                 ? `Данные актуальны на ${dataAsOf} (новейшая дата продаж POS и остатков из lakehouse)`
                 : 'Lakehouse не подключён — данные могут быть неактуальны'}
-              className={`flex items-center gap-1.5 text-[11px] font-medium px-2 py-1 rounded-full border ${
+              className={`hidden sm:flex items-center gap-1.5 text-[11px] font-medium px-2 py-1 rounded-full border ${
                 lhConnected && isFresh
                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                   : 'bg-amber-50 text-amber-800 border-amber-200'

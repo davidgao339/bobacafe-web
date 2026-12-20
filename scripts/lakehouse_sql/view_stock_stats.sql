@@ -95,16 +95,33 @@ sales14 AS (
   WHERE s.date > w14.from_date AND s.date <= w14.to_date
   GROUP BY s.store_id, s.ingredient_id
 ),
--- 14-date spine so the sparkline array always has exactly 14 entries (0-filled)
+-- 14-date spine so the sparkline array always has exactly 14 entries (0-filled).
+-- Combines POS sales (stores) + non-adjustment tx / production usage (WHS & stores).
 dates14 AS (
   SELECT explode(sequence(date_add(w14.to_date, -13), w14.to_date)) AS d FROM w14
 ),
+tx_daily14 AS (
+  SELECT t.store_id, t.ingredient_id, CAST(t.transaction_date AS DATE) AS d,
+         SUM(CASE WHEN t.transaction_type = 'production'
+                  THEN CASE WHEN t.quantity < 0 THEN -t.quantity ELSE 0 END
+                  ELSE t.quantity END) AS consumed_qty
+  FROM workspace.inventory_tabular.fact_inventory_transactions t
+  CROSS JOIN w14
+  WHERE t.transaction_type != 'adjustment'
+    AND CAST(t.transaction_date AS DATE) > w14.from_date
+    AND CAST(t.transaction_date AS DATE) <= w14.to_date
+  GROUP BY t.store_id, t.ingredient_id, CAST(t.transaction_date AS DATE)
+),
 daily14 AS (
   SELECT k.store_id, k.ingredient_id,
-         array_sort(collect_list(named_struct('d', dates14.d, 'v', COALESCE(dd.consumed_qty, 0.0)))) AS arr
+         array_sort(collect_list(named_struct(
+           'd', dates14.d,
+           'v', COALESCE(dd.consumed_qty, 0.0) + COALESCE(td.consumed_qty, 0.0)
+         ))) AS arr
   FROM (SELECT store_id, ingredient_id FROM inv) k
   CROSS JOIN dates14
   LEFT JOIN sales dd ON dd.store_id = k.store_id AND dd.ingredient_id = k.ingredient_id AND dd.date = dates14.d
+  LEFT JOIN tx_daily14 td ON td.store_id = k.store_id AND td.ingredient_id = k.ingredient_id AND td.d = dates14.d
   GROUP BY k.store_id, k.ingredient_id
 ),
 -- Variance-window bounds: opening = rn=2 audit, closing = rn=1. open_count is
@@ -126,11 +143,17 @@ tx_agg AS (
          ROUND(SUM(CASE WHEN t.transaction_type != 'adjustment'
                          AND CAST(t.transaction_date AS DATE) > w14.from_date
                          AND CAST(t.transaction_date AS DATE) <= w14.to_date
-                        THEN t.quantity ELSE 0 END), 1) AS consumed_tx_14d,
+                        THEN CASE WHEN t.transaction_type = 'production'
+                                  THEN CASE WHEN t.quantity < 0 THEN -t.quantity ELSE 0 END
+                                  ELSE t.quantity END
+                        ELSE 0 END), 1) AS consumed_tx_14d,
          ROUND(SUM(CASE WHEN t.transaction_type != 'adjustment'
                          AND CAST(t.transaction_date AS DATE) > win.open_date
                          AND CAST(t.transaction_date AS DATE) <= win.close_date
-                        THEN t.quantity ELSE 0 END), 1) AS direct_consumption_window,
+                        THEN CASE WHEN t.transaction_type = 'production'
+                                  THEN CASE WHEN t.quantity < 0 THEN -t.quantity ELSE 0 END
+                                  ELSE t.quantity END
+                        ELSE 0 END), 1) AS direct_consumption_window,
          ROUND(SUM(CASE WHEN t.transaction_type = 'adjustment'
                          AND NOT (t.quantity < 0 AND t.po_id IS NOT NULL)
                          AND CAST(t.transaction_date AS DATE) > win.open_date

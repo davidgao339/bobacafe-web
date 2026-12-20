@@ -30,7 +30,11 @@ export async function runDatabricksSql(token, warehouseId, statement, retries = 
           const parsed = JSON.parse(text)
           parsedMsg = parsed.message || parsed.error || text
         } catch {}
-        throw new Error(`Databricks Error (${resp.status}): ${parsedMsg || 'Empty response'}`)
+        const err = new Error(`Databricks Error (${resp.status}): ${parsedMsg || 'Empty response'}`)
+        if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
+          err.noRetry = true
+        }
+        throw err
       }
 
       const result = await resp.json()
@@ -45,6 +49,7 @@ export async function runDatabricksSql(token, warehouseId, statement, retries = 
         Object.fromEntries(cols.map((c, idx) => [c, row[idx]]))
       )
     } catch (err) {
+      if (err?.noRetry) throw err
       lastErr = err
       await new Promise(r => setTimeout(r, 5000))
     }
@@ -52,17 +57,17 @@ export async function runDatabricksSql(token, warehouseId, statement, retries = 
   throw lastErr
 }
 
-// Daily ledger rows (view_ledger_daily) for one store × ingredient — the Daily
-// ledger screen renders these directly (details_json holds the day's events).
-export function fetchLedgerDaily(token, warehouseId, storeCode, ingredientId) {
+// Daily ledger rows (view_ledger_daily) for an entire store — fetched once per
+// store and cached by ingredient_id in ConfigContext so switching items is 0 ms.
+export function fetchLedgerDaily(token, warehouseId, storeCode) {
   const statement = `
-    SELECT CAST(date AS STRING) AS date,
+    SELECT ingredient_id, CAST(date AS STRING) AS date,
            CAST(anchor_date AS STRING) AS anchor_date, anchor_count,
            day_usage, day_received, day_transfer_in, day_transfer_out,
            audit_adj, ending_balance, details_json
     FROM workspace.inventory_tabular.view_ledger_daily
-    WHERE store_code = '${storeCode}' AND ingredient_id = ${Number(ingredientId)}
-    ORDER BY date ASC
+    WHERE store_code = '${storeCode}'
+    ORDER BY ingredient_id ASC, date ASC
   `
   return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
 }
@@ -72,9 +77,10 @@ export function fetchLedgerDaily(token, warehouseId, storeCode, ingredientId) {
 export function fetchStockStats(token, warehouseId) {
   const statement = `
     SELECT store_id, store_code, store_name, ingredient_id, ingredient_name, unit,
-           last_audit_date, current_on_hand,
-           consumed_14d, daily_avg, consumed_daily_14d,
-           order_qty_raw
+           last_audit_date, last_audit_count, prev_audit_date, prev_audit_count,
+           current_on_hand, consumed_14d, daily_avg, consumed_daily_14d,
+           sales_consumption_window, direct_consumption_window, adj_delta_window,
+           actual_consumed, unexplained_variance, variance_pct, order_qty_raw
     FROM workspace.inventory_tabular.view_stock_stats
   `
   return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
@@ -88,7 +94,7 @@ const T = t => `workspace.inventory_tabular.${t}`
 
 export const LH_QUERIES = {
   stores: `SELECT store_id, store_code, store_name, store_name_en, city, store_type, is_active FROM ${T('dim_stores')} ORDER BY store_id ASC`,
-  ingredients: `SELECT i.ingredient_id AS id, i.ingredient_name AS name, i.unit, i.product_type AS productType, i.supplier_id AS supplierId, i.supplier_name AS supplierName, i.is_warehouse_only AS warehouseOnly, i.is_hidden AS hidden, i.cost_per_unit AS costPerUnit, i.item_class AS itemClass, i.product_id AS productId, i.last_purchase_cost AS lastPurchaseCost, w.effective_unit_cost AS wacCost30d FROM ${T('dim_ingredients')} i LEFT JOIN ${T('view_ingredient_wac_30d')} w ON w.ingredient_id = i.ingredient_id`,
+  ingredients: `SELECT i.ingredient_id AS id, i.ingredient_name AS name, i.unit, i.product_type AS productType, i.supplier_id AS supplierId, i.supplier_name AS supplierName, i.is_warehouse_only AS warehouseOnly, i.is_hidden AS hidden, i.cost_per_unit AS costPerUnit, i.item_class AS itemClass, i.product_id AS productId, i.packaging_ingredient_id AS packagingIngredientId, i.last_purchase_cost AS lastPurchaseCost, w.effective_unit_cost AS wacCost30d FROM ${T('dim_ingredients')} i LEFT JOIN ${T('view_ingredient_wac_30d')} w ON w.ingredient_id = i.ingredient_id`,
   recipes: `SELECT recipe_product_name, product_id, ingredient_id, amount_per_serving FROM ${T('fact_recipe_ingredients')} WHERE recipe_type = 'production'`,
   recipesRetail: `SELECT recipe_product_name, product_id, ingredient_id, amount_per_serving FROM ${T('fact_recipe_ingredients')} WHERE recipe_type = 'retail'`,
   transactions: `SELECT transaction_id AS id, store_id AS storeId, store_code AS storeCode, transaction_date AS date, transaction_timestamp AS timestamp, transaction_type AS type, ingredient_id AS ingredientId, ingredient_name AS ingredientName, quantity, po_id AS poId, reason FROM ${T('fact_inventory_transactions')} ORDER BY transaction_date DESC, transaction_timestamp DESC`,

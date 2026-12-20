@@ -30,7 +30,11 @@ export async function runDatabricksSql(token, warehouseId, statement, retries = 
           const parsed = JSON.parse(text)
           parsedMsg = parsed.message || parsed.error || text
         } catch {}
-        throw new Error(`Databricks Error (${resp.status}): ${parsedMsg || 'Empty response'}`)
+        const err = new Error(`Databricks Error (${resp.status}): ${parsedMsg || 'Empty response'}`)
+        if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
+          err.noRetry = true
+        }
+        throw err
       }
 
       const result = await resp.json()
@@ -45,6 +49,7 @@ export async function runDatabricksSql(token, warehouseId, statement, retries = 
         Object.fromEntries(cols.map((c, idx) => [c, row[idx]]))
       )
     } catch (err) {
+      if (err?.noRetry) throw err
       lastErr = err
       await new Promise(r => setTimeout(r, 5000))
     }
@@ -52,34 +57,17 @@ export async function runDatabricksSql(token, warehouseId, statement, retries = 
   throw lastErr
 }
 
-// Daily ledger rows (view_ledger_daily) for one store × ingredient — the Daily
-// ledger screen renders these directly (details_json holds the day's events).
-export function fetchLedgerDaily(token, warehouseId, storeCode, ingredientId) {
+// Daily ledger rows (view_ledger_daily) for an entire store — fetched once per
+// store and cached by ingredient_id in ConfigContext so switching items is 0 ms.
+export function fetchLedgerDaily(token, warehouseId, storeCode) {
   const statement = `
-    SELECT CAST(date AS STRING) AS date,
+    SELECT ingredient_id, CAST(date AS STRING) AS date,
            CAST(anchor_date AS STRING) AS anchor_date, anchor_count,
            day_usage, day_received, day_transfer_in, day_transfer_out,
            audit_adj, ending_balance, details_json
     FROM workspace.inventory_tabular.view_ledger_daily
-    WHERE store_code = '${storeCode}' AND ingredient_id = ${Number(ingredientId)}
-    ORDER BY date ASC
-  `
-  return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
-}
-
-// Atomic inventory events since each store × ingredient's latest approved audit.
-// Source of truth for the ledger screen — replaces the local usage derivation.
-export function fetchLedgerEvents(token, warehouseId, storeCode) {
-  const statement = `
-    SELECT store_id, store_code, store_name, is_active,
-           ingredient_id, ingredient_name, unit, source,
-           CAST(event_ts AS STRING) AS event_ts,
-           CAST(date AS STRING) AS date,
-           qty_change, audit_count, audit_id,
-           po_id, product, qty_units, order_number, transaction_type
-    FROM workspace.inventory_tabular.view_inventory_events_last_audit
     WHERE store_code = '${storeCode}'
-    ORDER BY event_ts ASC
+    ORDER BY ingredient_id ASC, date ASC
   `
   return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
 }
@@ -95,6 +83,20 @@ export function fetchCurrentInventory(token, warehouseId) {
            po_receipts_since_audit,
            current_on_hand, CAST(current_on_hand_as_of_date AS STRING) AS current_on_hand_as_of_date
     FROM workspace.inventory_tabular.view_whs_stock
+  `
+  return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
+}
+
+// Store-level 14d consumption + reorder stats (drives store transfer PO
+// suggestions and downstream demand for Warehouse supplier POs).
+export function fetchStockStats(token, warehouseId) {
+  const statement = `
+    SELECT store_code, ingredient_id,
+           last_audit_date, last_audit_count, prev_audit_date, prev_audit_count,
+           current_on_hand, consumed_14d, daily_avg, consumed_daily_14d,
+           sales_consumption_window, direct_consumption_window, adj_delta_window,
+           actual_consumed, unexplained_variance, variance_pct, order_qty_raw
+    FROM workspace.inventory_tabular.view_stock_stats
   `
   return runDatabricksSql(token, warehouseId, statement.replace(/\s+/g, ' ').trim())
 }

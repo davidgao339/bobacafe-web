@@ -240,14 +240,15 @@ export function detectProductType(name = '', unit = '') {
     return PRODUCT_TYPE_MAP['sparkling_water']
   }
 
-  // 5. Snacks: Corn dogs, Mochi, Pancakes
-  if (/корн[\s-]?дог/i.test(cleanName) || /corn[\s-]?dog/i.test(cleanName)) {
+  // 5. Snacks: Corn dogs, Mochi, Pancakes (skip packaging like "Подложка для корн-дога")
+  const isPackaging = /подложк|контейнер|упаков|коробк|пакет|лоток|tray|container|box/i.test(cleanName)
+  if (!isPackaging && (/корн[\s-]?дог/i.test(cleanName) || /corn[\s-]?dog/i.test(cleanName))) {
     return PRODUCT_TYPE_MAP['corndogs']
   }
-  if (/моти/i.test(cleanName) || /mochi/i.test(cleanName)) {
+  if (!isPackaging && (/моти/i.test(cleanName) || /mochi/i.test(cleanName))) {
     return PRODUCT_TYPE_MAP['mochi']
   }
-  if (/блин/i.test(cleanName) || /pancake/i.test(cleanName) || /вафл/i.test(cleanName) || /waffle/i.test(cleanName)) {
+  if (!isPackaging && (/блин/i.test(cleanName) || /pancake/i.test(cleanName) || /вафл/i.test(cleanName) || /waffle/i.test(cleanName))) {
     return PRODUCT_TYPE_MAP['pancakes']
   }
 

@@ -25,7 +25,7 @@ function Sparkline({ values }) {
 
 export default function InventoryLevels() {
   const navigate = useNavigate()
-  const { config, data, sales, posWaste, selectedStore, lhStats } = useConfig()
+  const { config, data, selectedStore, lhStats } = useConfig()
   const { estimateCurrentStock, getDailyAvg, getLastAudit, getOrderQty } = useCalcs()
   const { t } = useLanguage()
   
@@ -46,9 +46,6 @@ export default function InventoryLevels() {
   const si = key => sortKey === key ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''
 
   const { ingredients } = config
-  // Retail (drink) recipes map POS sales → ingredient usage; config.recipes
-  // holds only production (WHS-made) recipes.
-  const salesRecipes = config.salesRecipes ?? config.recipes
 
   if (ingredients.length === 0) {
     return (
@@ -72,7 +69,7 @@ export default function InventoryLevels() {
                    : daily > 0 && daysLeft < 1 ? 'critical'
                    : daily > 0 && daysLeft < 3 ? 'low'
                    : 'ok'
-    return { qty: Math.max(0, qty), daily, daysLeft, status, hasData }
+    return { qty, daily, daysLeft, status, hasData }
   }
 
   // ── Shared header ────────────────────────────────────────────────────────────
@@ -86,27 +83,14 @@ export default function InventoryLevels() {
     const lastAudit = getLastAudit(store)
     const auditLabel = lastAudit ? t('levels.lastAudit', { date: lastAudit.date }) : t('levels.noAudit')
 
-    // Last-7-day usage per ingredient per day, for the sparkline column.
-    // View-prioritized: view_stock_stats.consumed_daily_7d (exactly 7 entries,
-    // sales via the validated product_id sale bridge — the old name-keyed
-    // recipes loop dropped case-drifted POS spellings). Local sales loop is
-    // only the fallback while lakehouse stats are unavailable.
-    const sparkTo    = sales.length > 0 ? sales[0].date : new Date().toISOString().slice(0, 10)
-    const sparkDates = [...Array(14)].map((_, i) => {
-      const d = new Date(sparkTo + 'T12:00:00'); d.setDate(d.getDate() - (13 - i))
-      return d.toISOString().slice(0, 10)
-    })
-    const rowsByDate = {}
-    ;[...sales, ...posWaste]
-      .filter(s => s.store === store && s.date >= sparkDates[0] && s.date <= sparkTo)
-      .forEach(s => { (rowsByDate[s.date] ??= []).push(s) })
+    // 14-day daily usage sparkline from Databricks view_stock_stats.
+    const emptySpark = Array(14).fill(0)
     const sparkFor = (ingId) => {
       const arr = lhStats?.[store]?.[ingId]?.consumed_daily_14d || lhStats?.[store]?.[ingId]?.consumed_daily_7d
       if (arr != null) {
-        try { return JSON.parse(arr).map(Number) } catch { /* fall through */ }
+        try { return JSON.parse(arr).map(Number) } catch { /* empty */ }
       }
-      return sparkDates.map(d =>
-        (rowsByDate[d] ?? []).reduce((sum, s) => sum + s.quantity * (salesRecipes[s.product]?.[ingId] ?? 0), 0))
+      return emptySpark
     }
 
     const rows = ingredients
