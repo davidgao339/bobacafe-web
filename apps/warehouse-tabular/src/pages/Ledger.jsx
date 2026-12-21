@@ -9,7 +9,7 @@ const todayStr = () => new Date().toISOString().slice(0, 10)
 export default function DailyLedger({ initialIngredientId }) {
   const { config, reportFrom, lhLedgerCache, refreshLedgerStore } = useConfig()
   const calcs = useCalcs()
-  const { t } = useLanguage()
+  const { t, lang } = useLanguage()
   const [searchParams, setSearchParams] = useSearchParams()
 
   const selectedStore = 'Warehouse'
@@ -255,6 +255,11 @@ export default function DailyLedger({ initialIngredientId }) {
           {selectedId == null ? (
             <div className="h-full flex items-center justify-center">
               <p className="text-sm text-gray-400">{t('usage.selectIngredient')}</p>
+            </div>
+          ) : !storeLedger?.byIngredient && lhDailyLoading ? (
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm px-6 py-10 text-center text-sm text-blue-600 flex items-center justify-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
+              {lang === 'en' ? 'Loading ledger…' : 'Загрузка журнала…'}
             </div>
           ) : !auditInfo ? (
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm px-6 py-10 text-center text-sm text-gray-400">

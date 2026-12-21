@@ -653,17 +653,22 @@ export function ConfigProvider({ children }) {
     return () => { cancelled = true }
   }, [settings?.token, settings?.warehouseId, lhRefreshTick, refreshLhViews])
 
-  // ─── Store-wide Daily Ledger cache + background prefetch ──────────────────
+  // ─── Store-wide Daily Ledger cache + lazy invalidation ────────────────────
   // Fetches all ingredients for a store in 1 query and caches by ingredient_id
-  // so clicking items in Daily Ledger is instant (0 ms).
+  // so clicking items (and returning to a cached store) is instant (0 ms).
+  // Writes mark other cached stores stale without querying them immediately,
+  // refreshing only the active store in the background (stale-while-revalidate).
   const [lhLedgerCache, setLhLedgerCache] = useState({})
   const ledgerInFlightRef = useRef({})
   const ledgerCacheRef = useRef({})
   ledgerCacheRef.current = lhLedgerCache
+  const selectedStoreCodeRef = useRef(selectedStoreCode)
+  selectedStoreCodeRef.current = selectedStoreCode
 
   const refreshLedgerStore = useCallback((storeCode, force = false) => {
     if (!storeCode) return
-    if (!force && (ledgerInFlightRef.current[storeCode] || ledgerCacheRef.current[storeCode]?.byIngredient)) return
+    const cached = ledgerCacheRef.current[storeCode]
+    if (!force && (ledgerInFlightRef.current[storeCode] || (cached?.byIngredient && !cached.stale))) return
     ledgerInFlightRef.current[storeCode] = true
     setLhLedgerCache(prev => ({
       ...prev,
@@ -680,7 +685,7 @@ export function ConfigProvider({ children }) {
         }
         setLhLedgerCache(prev => ({
           ...prev,
-          [storeCode]: { byIngredient, loading: false, error: null },
+          [storeCode]: { byIngredient, loading: false, error: null, stale: false },
         }))
       })
       .catch(err => {
@@ -693,11 +698,27 @@ export function ConfigProvider({ children }) {
       .finally(() => { delete ledgerInFlightRef.current[storeCode] })
   }, [])
 
-  // Background prefetch after initial load; force-refresh after writes.
+  // Read path: load active store once (or if marked stale after a write); never force.
   useEffect(() => {
     if (!isD1Loaded || !selectedStoreCode) return
-    refreshLedgerStore(selectedStoreCode, lhRefreshTick > 0)
-  }, [isD1Loaded, selectedStoreCode, lhRefreshTick, refreshLedgerStore])
+    refreshLedgerStore(selectedStoreCode, false)
+  }, [isD1Loaded, selectedStoreCode, refreshLedgerStore])
+
+  // Write path: only when a write increments lhRefreshTick, mark other cached stores
+  // stale lazily (0 queries until visited) and refresh only the active store.
+  useEffect(() => {
+    if (lhRefreshTick === 0) return
+    setLhLedgerCache(prev => {
+      const next = {}
+      for (const [code, entry] of Object.entries(prev)) {
+        next[code] = { ...entry, stale: true }
+      }
+      return next
+    })
+    if (selectedStoreCodeRef.current) {
+      refreshLedgerStore(selectedStoreCodeRef.current, true)
+    }
+  }, [lhRefreshTick, refreshLedgerStore])
 
   // Raw view rows for the selected store, keyed by ingredient_id (Ledger shape).
   const lhBalances = useMemo(() => {

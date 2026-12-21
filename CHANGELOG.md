@@ -3,6 +3,14 @@
 All notable changes to the Bobacafe inventory & PO suite are documented here.
 Format follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 
+## [1.2.2] - 2026-12-21
+
+**TL;DR:** Fixed Daily Ledger unnecessarily re-querying Databricks on every store switch after any write, added lazy stale-flag cache invalidation so other stores only refresh if visited after an edit, and replaced the misleading empty `"No audit"` flash with a loading state on first load.
+
+### Fixed
+- **Daily Ledger read/write cache decoupling (`apps/stores-tabular/src/context/ConfigContext.jsx`):** Split store-switch reads (`force = false`) from post-write refreshes (`lhRefreshTick`), eliminating the bug where `lhRefreshTick > 0` stayed `true` permanently and forced a Databricks refetch on every store switch. Writes now lazily mark inactive cached stores `stale: true` (0 queries unless visited) and refresh only the active store while keeping cached rows visible.
+- **Daily Ledger loading state (`stores-tabular` & `warehouse-tabular`, `Ledger.jsx`):** Display a `Загрузка журнала…` / `Loading ledger…` indicator instead of the empty `"No audit"` box while a store's ledger is loading for the first time.
+
 ## [1.2.1] - 2026-12-21
 
 **TL;DR:** Fixed a bug where editing a past audit overwrote its `audit_timestamp` with the current date/time, which caused post-audit POS sales to be skipped (e.g. Bon Passage cups showing `0` sales since Dec 14 and `0` PO suggestion). Existing audits now keep immutable `audit_date` & `audit_timestamp` across `audit-app` and the proxy worker, and Lakehouse SQL views clamp mismatched timestamps to `audit_date 23:59:59`.
