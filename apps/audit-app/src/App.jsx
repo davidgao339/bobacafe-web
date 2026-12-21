@@ -127,6 +127,7 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState(null);
   const inputRefs = useRef({});
+  const skipNextDateFetchRef = useRef(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   useEffect(() => {
@@ -252,6 +253,9 @@ export default function App() {
       if (raw) savedDraft = JSON.parse(raw);
     } catch {}
 
+    if (skipNextDateFetchRef.current) {
+      skipNextDateFetchRef.current = false;
+    } else {
     fetchAuditForStoreAndDate(selectedStoreId, auditDate)
       .then(found => {
         if (!active) return;
@@ -280,6 +284,7 @@ export default function App() {
         if (!active) return;
         if (savedDraft) setCounts(savedDraft);
       });
+    }
 
     // Date guardrail (both roles): latest approved audit DATE
     fetchLatestStoreAuditDate(selectedStoreId)
@@ -452,6 +457,7 @@ export default function App() {
         storeCode: selectedStore.store_code,
         storeName: selectedStore.store_name,
         auditDate,
+        auditTimestamp: existingDateAudit?.header?.audit_timestamp || undefined,
         counts,
         status: targetStatus,
         ingredientNames
@@ -466,7 +472,8 @@ export default function App() {
           audit_id: saved.id,
           store_id: selectedStore.store_id,
           store_code: selectedStore.store_code,
-          audit_date: auditDate,
+          audit_date: saved.auditDate || auditDate,
+          audit_timestamp: saved.auditTimestamp,
           status: targetStatus,
         },
         counts: { ...counts },
@@ -502,7 +509,9 @@ export default function App() {
       for (const d of details) {
         loadedCounts[d.ingredient_id] = d.count_quantity;
       }
+      skipNextDateFetchRef.current = true;
       setEditingAuditId(audit.audit_id);
+      setExistingDateAudit({ header: audit, counts: loadedCounts });
       setSelectedStoreId(audit.store_id);
       setAuditDate(audit.audit_date);
       setCounts(loadedCounts);

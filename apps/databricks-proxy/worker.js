@@ -204,7 +204,7 @@ async function handleLakehouseAuditPush(request, env) {
       })
     }
     statements.push(
-      `MERGE INTO ${LH_SCHEMA}.fact_audit_headers t USING (SELECT '${sqlEsc(a.auditId)}' AS audit_id, ${Number(a.storeId)} AS store_id, '${sqlEsc(a.storeCode)}' AS store_code, '${sqlEsc(a.date)}' AS audit_date, '${sqlEsc(a.ts || new Date().toISOString())}' AS audit_timestamp, '${sqlEsc(a.status || 'approved')}' AS status) s ON t.audit_id = s.audit_id WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *`
+      `MERGE INTO ${LH_SCHEMA}.fact_audit_headers t USING (SELECT '${sqlEsc(a.auditId)}' AS audit_id, ${Number(a.storeId)} AS store_id, '${sqlEsc(a.storeCode)}' AS store_code, '${sqlEsc(a.date)}' AS audit_date, '${sqlEsc(a.ts || new Date().toISOString())}' AS audit_timestamp, '${sqlEsc(a.status || 'approved')}' AS status) s ON t.audit_id = s.audit_id WHEN MATCHED THEN UPDATE SET status = s.status WHEN NOT MATCHED THEN INSERT *`
     )
     statements.push(`DELETE FROM ${LH_SCHEMA}.fact_audit_counts WHERE audit_id = '${sqlEsc(a.auditId)}'`)
     for (const c of a.counts || []) {

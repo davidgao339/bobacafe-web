@@ -198,15 +198,32 @@ export async function pushAuditToLakehouse(entries) {
 export async function saveAudit({ auditId, storeId, storeCode, storeName, auditDate, auditTimestamp, status = 'approved', counts, ingredientNames = {} }) {
   let id = auditId;
   let mergedCounts = { ...counts };
+  let effectiveDate = auditDate;
+  let preservedTs = auditTimestamp || null;
+
+  // Editing an existing audit MUST NEVER change its original audit_date or audit_timestamp.
+  if (id) {
+    const existingRows = await queryLh(
+      `SELECT CAST(audit_date AS STRING) AS audit_date, audit_timestamp
+       FROM ${T('fact_audit_headers')}
+       WHERE audit_id = '${esc(id)}'
+       LIMIT 1`
+    );
+    if (existingRows.length > 0) {
+      if (existingRows[0].audit_date) effectiveDate = existingRows[0].audit_date;
+      if (existingRows[0].audit_timestamp) preservedTs = existingRows[0].audit_timestamp;
+    }
+  }
 
   // Server-side / defense-in-depth 1-audit-per-store-per-day enforcement:
   // If a non-rejected audit already exists for (storeId, auditDate) and caller didn't
-  // explicitly pass that auditId, reuse it and merge counts so duplicate same-day
-  // audits can never be created (even across multiple devices).
+  // explicitly pass that auditId, reuse it (preserving its original timestamp) and merge counts.
   if (!id) {
-    const existing = await fetchAuditForStoreAndDate(storeId, auditDate);
+    const existing = await fetchAuditForStoreAndDate(storeId, effectiveDate);
     if (existing?.header?.audit_id) {
       id = existing.header.audit_id;
+      if (existing.header.audit_date) effectiveDate = existing.header.audit_date;
+      if (existing.header.audit_timestamp) preservedTs = existing.header.audit_timestamp;
       mergedCounts = { ...existing.counts, ...counts };
     }
   }
@@ -223,7 +240,9 @@ export async function saveAudit({ auditId, storeId, storeCode, storeName, auditD
     id = `${prefix}${String(nextNum).padStart(3, '0')}`;
   }
 
-  const timestamp = auditTimestamp || new Date().toISOString();
+  // For brand-new backdated audits, stamp end-of-auditDate instead of "now" so post-audit sales aren't skipped.
+  const todayMsk = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10);
+  const timestamp = preservedTs || (effectiveDate !== todayMsk ? `${effectiveDate}T23:59:59` : new Date().toISOString());
 
   const activeEntries = Object.entries(mergedCounts)
     .map(([ingId, qty]) => {
@@ -244,14 +263,14 @@ export async function saveAudit({ auditId, storeId, storeCode, storeName, auditD
       auditId: id,
       storeId,
       storeCode,
-      date: auditDate,
+      date: effectiveDate,
       ts: timestamp,
       status,
       counts: activeEntries,
     }],
   });
 
-  return { id, storeId, storeCode, auditDate, status };
+  return { id, storeId, storeCode, auditDate: effectiveDate, auditTimestamp: timestamp, status };
 }
 
 // ─── AUDIT HISTORY ───────────────────────────────────────────────────────────

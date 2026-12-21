@@ -3,6 +3,17 @@
 All notable changes to the Bobacafe inventory & PO suite are documented here.
 Format follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
 
+## [1.2.1] - 2026-12-21
+
+**TL;DR:** Fixed a bug where editing a past audit overwrote its `audit_timestamp` with the current date/time, which caused post-audit POS sales to be skipped (e.g. Bon Passage cups showing `0` sales since Dec 14 and `0` PO suggestion). Existing audits now keep immutable `audit_date` & `audit_timestamp` across `audit-app` and the proxy worker, and Lakehouse SQL views clamp mismatched timestamps to `audit_date 23:59:59`.
+
+### Fixed
+- **Immutable date/time on audit edits (`apps/audit-app`, `apps/databricks-proxy/worker.js`):**
+  - Updated `/lh/audit` `MERGE` in `worker.js` (`WHEN MATCHED THEN UPDATE SET status = s.status`) so editing an existing `audit_id` never overwrites `store_id`, `audit_date`, or `audit_timestamp`.
+  - Updated `saveAudit()` in `apps/audit-app/src/services/d1.js` and `App.jsx` to look up and lock existing `audit_date` & `audit_timestamp` when editing, prevent same-day auto-fetch from overriding an explicitly edited historical audit, and stamp brand-new backdated audits as `${auditDate}T23:59:59` instead of `now()`.
+- **SQL timestamp date-clamp guard (`view_inventory_summary.sql`, `view_ledger_daily.sql`, `audit_po_oracle.py`):** Clamped `cut_ts` to `audit_date 23:59:59` whenever `audit_timestamp`'s MSK date does not match `audit_date`, protecting against historical edited/backdated audits ever skipping post-audit POS sales.
+- **Data repair (`BON-010`):** Restored `BON-010` (`audit_date = 2026-12-14`) `audit_timestamp` from `2026-12-21T01:55:17Z` back to `2026-12-14T15:17:31Z`.
+
 ## [1.2.0] - 2026-12-20
 
 **TL;DR:** Fixed every root cause behind wrong Purchase Orders (MSK vs. UTC audit cutoffs, missing corn dog trays, `partially_received` transfers, duplicate recipes/products), cut the Lakehouse from 15 tangled views down to 6 clean auto-deployed views, added a Variance tab + DQ warning banner + ingredient Scope (`item_class`) selector, and foolproofed the audit app with 1-audit-per-day enforcement, blind two-strike recount popups, and risk-gated manager approval.

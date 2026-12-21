@@ -54,15 +54,21 @@ WITH SCHEMA COMPENSATION
 AS WITH audits_raw AS (
   SELECT c.store_id, c.ingredient_id, c.count_quantity, c.audit_id, c.audit_date,
          CASE
-           WHEN h.audit_timestamp LIKE '%Z'
-             THEN CAST(h.audit_timestamp AS TIMESTAMP) + INTERVAL 3 HOURS
-           WHEN try_cast(h.audit_timestamp AS TIMESTAMP) IS NOT NULL
-             THEN CAST(h.audit_timestamp AS TIMESTAMP)
+           WHEN raw_ts_msk IS NOT NULL AND CAST(raw_ts_msk AS DATE) = CAST(c.audit_date AS DATE)
+             THEN raw_ts_msk
            ELSE CAST(concat(c.audit_date, 'T23:59:59') AS TIMESTAMP)
          END AS cut_ts
-  FROM workspace.inventory_tabular.fact_audit_counts c
-  JOIN workspace.inventory_tabular.fact_audit_headers h ON h.audit_id = c.audit_id
-  WHERE h.status = 'approved'
+  FROM (
+    SELECT c.store_id, c.ingredient_id, c.count_quantity, c.audit_id, c.audit_date,
+           CASE
+             WHEN h.audit_timestamp LIKE '%Z'
+               THEN CAST(h.audit_timestamp AS TIMESTAMP) + INTERVAL 3 HOURS
+             ELSE try_cast(h.audit_timestamp AS TIMESTAMP)
+           END AS raw_ts_msk
+    FROM workspace.inventory_tabular.fact_audit_counts c
+    JOIN workspace.inventory_tabular.fact_audit_headers h ON h.audit_id = c.audit_id
+    WHERE h.status = 'approved'
+  ) c
 ),
 audits AS (
   SELECT store_id, ingredient_id, count_quantity, audit_id, audit_date, cut_ts,

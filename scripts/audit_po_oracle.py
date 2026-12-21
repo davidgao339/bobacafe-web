@@ -85,14 +85,16 @@ def nkey(s):
     return s.lower()
 
 
-def to_msk_dt(ts_str, fallback_date, fallback_time="23:59:59"):
+def to_msk_dt(ts_str, fallback_date, fallback_time="23:59:59", clamp_to_date=False):
     if ts_str:
         s = str(ts_str).strip()
         is_utc = s.endswith("Z")
         clean = s.rstrip("Z").replace("T", " ")[:19]
         try:
             dt = datetime.strptime(clean, "%Y-%m-%d %H:%M:%S")
-            return dt + timedelta(hours=3) if is_utc else dt
+            dt_msk = dt + timedelta(hours=3) if is_utc else dt
+            if not clamp_to_date or not fallback_date or dt_msk.strftime("%Y-%m-%d") == str(fallback_date)[:10]:
+                return dt_msk
         except ValueError:
             pass
     if fallback_date:
@@ -114,7 +116,7 @@ def verify_store(token, wh, code, dims):
     latest = {}
     for r in audits:
         iid = int(float(r["ingredient_id"]))
-        cut = to_msk_dt(r["audit_timestamp"], r["audit_date"], "23:59:59")
+        cut = to_msk_dt(r["audit_timestamp"], r["audit_date"], "23:59:59", clamp_to_date=True)
         key = (str(r["audit_date"]), cut, str(r["audit_id"]))
         if iid not in latest or key > latest[iid]["key"]:
             latest[iid] = {
